@@ -1,121 +1,122 @@
 <div align="center">
 
-**Русский** · [English](https://github.com/DozdikD/EasyVoice2Text/blob/main/README.en.md)
+[Русский](https://github.com/DozdikD/EasyVoice2Text/blob/main/README.ru.md) · **English**
 
 # 🎙️ EasyVoice2Text
 
-**Голосовая диктовка для Windows и OpenCode TUI**
+**Voice dictation for Windows and OpenCode TUI**
 
-Нажал хоткей (или кликнул по виджету) → говоришь → текст сам вставляется в активное окно.
-Всё локально: [tinyasr](https://github.com/dkaraush/tinyasr), без облака и без сетевых задержек.
+Press the hotkey (or click the widget) → speak → the text pastes itself into the active window.
+Everything is local: [tinyasr](https://github.com/dkaraush/tinyasr), no cloud, no network latency.
 
-![виджет](models/preview.png)
+![widget](models/preview.png)
 
 </div>
 
 ---
 
-## 🪶 Малый вес — большой плюс
+## 🪶 Small footprint — big plus
 
-Один из главных плюсов: весь набор — **~56 MB** распакованного (~41 MB в
-архиве): приложение ~17 MB + языковая модель с детектором тишины ~39 MB.
-Никакого установщика, рантайма и зависимостей: распаковал в любую папку —
-запустил.
+One of the main advantages: the whole set is **~56 MB** unpacked (~41 MB in
+the archive): the app is ~17 MB + the language model with the silence
+detector is ~39 MB. No installer, runtime or dependencies: unzip into any
+folder — done.
 
-## 🖥️ На каком железе
+## 🖥️ What hardware you need
 
-- **ГПУ не нужна**: распознавание целиком на CPU. tinyasr — чистый Rust со
-  своими SIMD-кернелами (AVX-512 VNNI / AVX2 / AVX на x86_64, NEON / dotprod
-  на ARM) и INT4-моделью; на весь инференс уходит ~120 MB RAM.
-- **Скорость с запасом**: десятки× realtime — речь переводится в текст
-  мгновенно даже на слабом железе.
-- ГПУ участвует только в отрисовке интерфейса (виджет, пузырь, меню) — на
-  качество распознавания не влияет.
-- exe собран под x86_64; на Windows-on-ARM работает через эмуляцию.
+- **No GPU required**: recognition runs entirely on the CPU. tinyasr is pure
+  Rust with its own SIMD kernels (AVX-512 VNNI / AVX2 / AVX on x86_64,
+  NEON / dotprod on ARM) and an INT4 model; the whole inference takes
+  ~120 MB of RAM.
+- **Speed to spare**: dozens× realtime — speech turns into text instantly
+  even on weak hardware.
+- The GPU only draws the UI (widget, bubble, menu) — it does not affect
+  recognition quality.
+- The exe is built for x86_64; on Windows-on-ARM it runs through emulation.
 
-## ⚡ Как это работает
+## ⚡ How it works
 
-1. **Хоткей** (по умолчанию `Shift+Z`) — старт записи; повторное нажатие — стоп. В режиме push-to-talk запись идёт, пока клавиша зажата.
-2. tinyasr стримит транскрипцию в «пузырь» над виджетом — слова видны в реальном времени.
-3. По остановке текст копируется в буфер и отправляется `Ctrl+V` в окно, которое было активно в момент старта записи.
-4. **Автоостоп**: запись сама заканчивается после тишины — пауза настраивается (5 / 7 / 10 с или своя, 1–60 с). Таймер идёт от последнего звука: голос его ставит на паузу.
+1. **Hotkey** (`Shift+Z` by default) — start recording; press again — stop. In push-to-talk mode recording lasts while the key is held.
+2. tinyasr streams the transcription into a «bubble» above the widget — words appear in real time.
+3. On stop, the text is copied to the clipboard and sent as `Ctrl+V` to the window that was active when recording started.
+4. **Autostop**: recording ends on its own after silence — the pause is configurable (5 / 7 / 10 s or a custom 1–60 s). The timer counts from the last sound: your voice resets it.
 
-## 🖱️ Жесты и управление
+## 🖱️ Gestures and controls
 
-| Действие | Как |
+| Action | How |
 |---|---|
-| Старт/стоп записи | Клик по виджету, либо хоткей |
-| Push-to-talk | Зажать хоткей (тумблер в меню) |
-| Меню настроек | Правый клик по виджету |
-| Переместить виджет | Перетащить мышкой (позиция сохраняется) |
-| Консоль отладки | `Ctrl+Shift+D` |
-| Трей | ЛКМ — показать/скрыть виджет; двойной клик / ПКМ — меню |
-| Свернуть в трей | Кнопка «Скрыть виджет» в меню |
+| Start/stop recording | Click the widget, or the hotkey |
+| Push-to-talk | Hold the hotkey (toggle in the menu) |
+| Settings menu | Right-click the widget |
+| Move the widget | Drag it with the mouse (position is saved) |
+| Debug console | `Ctrl+Shift+D` |
+| Tray | Left-click — show/hide the widget; double-click / right-click — menu |
+| Collapse to tray | «Hide widget» button in the menu |
 
-## ⚙️ Настройки меню
+## ⚙️ Menu settings
 
-- **Язык модели** — English / Русский / Українська. Языки берутся из пакетов в папке `models\` рядом с exe: имена файлов = коды языков (`en-ru-uk.tzf` → коды `en`, `ru`, `uk`).
-- **Хоткей** — захват почти любой клавиши: буквы, цифры, пунктуация, Space / Enter / Esc, стрелки, PageUp/Down, Home/End, Insert/Delete, PrintScreen, F5…F24, numpad и его операторы.
-- **Тема** — тёмная/светлая (фоллоуит системную, переключается вручную).
-- **Push-to-talk** — запись по удержанию хоткея вместо переключения.
-- **Автоостоп по тишине** — пресеты паузы 5 / 7 / 10 с + свой интервал 1–60 с.
-- **Звук** — тихие клики на старт и стоп записи (синтезируются, без файлов).
-- **Микрофон** — системный по умолчанию или любой обнаруженный устройство; отключённая гарнитура не исчезает из списка, а показывается отдельной строкой.
-- **Автозапуск с Windows** — тумблер пишет путь к exe в автозагрузку (HKCU `Run`; перенёс сборку — просто переключи, запись обновится).
-- **Свернуть в трей** — виджет исчезает, иконка остаётся в трее.
-- **Подсказка жестов** — тултип с жестами при запуске (висит 5 с или пока не кликнешь).
-- **Язык интерфейса** — следует за языком модели: `ru` → русский, все остальные коды → английский; при первом запуске берётся системная локаль.
+- **Model language** — English / Русский / Українська. Languages come from the packs in the `models\` folder next to the exe: file names = language codes (`en-ru-uk.tzf` → codes `en`, `ru`, `uk`).
+- **Hotkey** — capture almost any key: letters, digits, punctuation, Space / Enter / Esc, arrows, PageUp/Down, Home/End, Insert/Delete, PrintScreen, F5…F24, numpad and its operators.
+- **Theme** — dark/light (follows the system, can be switched manually).
+- **Push-to-talk** — record while holding the hotkey instead of toggling.
+- **Autostop on silence** — pause presets 5 / 7 / 10 s + a custom 1–60 s interval.
+- **Sound** — quiet clicks on recording start and stop (synthesized, no files).
+- **Microphone** — the system default or any detected device; a disconnected headset does not vanish from the list but is shown as a separate row.
+- **Start with Windows** — the toggle writes the exe path to autostart (HKCU `Run`; moved the build — just flip the toggle, the entry updates).
+- **Collapse to tray** — the widget disappears, the icon stays in the tray.
+- **Gestures hint** — a tooltip with gestures at launch (shows for 5 s or until you click).
+- **Interface language** — follows the model language: `ru` → Russian, every other code → English; the system locale is used on first run.
 
-## 🚀 Установка
+## 🚀 Installation
 
-1. Скачай релиз ([releases](../../releases)) и распакуй, например в `C:\Tools\EasyVoice2Text`.
-2. Запусти `EasyVoice2Text.exe`.
-3. Модель (~36 MB) лежат в папке `models\` рядом с exe и скачиваются отдельно — приложение ищет их при старте.
+1. Download a release ([releases](https://github.com/DozdikD/EasyVoice2Text/releases)) and unzip it, e.g. into `C:\Tools\EasyVoice2Text`.
+2. Run `EasyVoice2Text.exe`.
+3. The model (~36 MB) lives in the `models\` folder next to the exe; the app locates it at startup.
 
-Первый запуск определяет язык системы (рус ↔ англ) и строит список языков по наличию `.tzf`-паков в `models\`.
+The first run detects the system language (rus ↔ eng) and builds the language list from the `.tzf` packs present in `models\`.
 
 ## 📄 CLI
 
-| Флаг | Что делает |
+| Flag | What it does |
 |---|---|
-| (без аргументов) | Обычный запуск: tray-иконка + виджет диктовки |
-| `--selftest` | Прогон без окна и без mutex: шрифты, темы, рендер, модели — печатает `OK`/`FAIL` и код возврата |
+| (no arguments) | Normal launch: tray icon + dictation widget |
+| `--selftest` | Run without a window and without the mutex: fonts, themes, rendering, models — prints `OK`/`FAIL` and an exit code |
 
-`--selftest` работает даже когда приложение уже запущено (mutex для него не берётся) — удобно для CI и быстрых проверок.
+`--selftest` works even when the app is already running (it skips the mutex) — handy for CI and quick checks.
 
-## 🧰 Сборка из исходников
+## 🧰 Building from source
 
-Нужны Rust (MSVC) и Visual Studio Build Tools (линкуется `C:\...lib`).
+You need Rust (MSVC) and Visual Studio Build Tools (it links against `C:\...lib`).
 
 ```powershell
-cargo build --release        # бинарь: target\release\EasyVoice2Text.exe
+cargo build --release        # binary: target\release\EasyVoice2Text.exe
 cargo clippy --release -- -D warnings
 ```
 
-В `models\` должны лежать `*.tzf` (пакеты языков), `silero_vad.onnx` и `tinypar.tpar` — exe ищет их относительно себя.
+`models\` must contain `*.tzf` (language packs), `silero_vad.onnx` and `tinypar.tpar` — the exe finds them relative to itself.
 
-## 📁 Файлы и хранение
+## 📁 Files and storage
 
-| Что | Где |
+| What | Where |
 |---|---|
-| Настройки (язык, хоткей, тема, PTT, автоостоп и пауза, звук, микрофон, подсказка, автозапуск, позиция виджета) | `%APPDATA%\EasyVoice2Text\settings.ini` |
-| Логи | Только в памяти: отладочная консоль (Ctrl+Shift+D), до 4000 строк; на диск ничего не пишется |
-| Модель + языковые паки | `models\` рядом с exe |
+| Settings (language, hotkey, theme, PTT, autostop and pause, sound, microphone, hint, autostart, widget position) | `%APPDATA%\EasyVoice2Text\settings.ini` |
+| Logs | Memory only: the debug console (Ctrl+Shift+D), up to 4000 lines; nothing is written to disk |
+| Model + language packs | `models\` next to the exe |
 
-## ⚠️ Известные ограничения
+## ⚠️ Known limitations
 
-- **`Ctrl+V` может прибить IME**: виджет держит foreground во время записи, а вставка идёт в то окно, которое было активным в момент старта. Если в этот момент цель переключилась — буфер вставки может уйти в IME предыдущего окна.
-- **Вставка не всегда завершается**: при очень большом тексте или занятом целевом окне часть буфера может не успеть вставиться (best-effort `SendInput`).
+- **`Ctrl+V` can hit the IME**: the widget holds the foreground while recording, and the paste goes to the window that was active at the start. If the target changed in the meantime, the paste buffer may land in the IME of the previous window.
+- **Paste does not always complete**: with very large text or a busy target window, part of the buffer may not make it in (best-effort `SendInput`).
 
-## 🧩 Заметки
+## 🧩 Notes
 
-- Приложение однопоточное по UI: эфемерные состояния (запись, буфер, язык) живут в памяти, настройки — в ini.
-- Экран множественный: меню и пузырь клампятся в виртуальный экран (учитываются отрицательные координаты левого/верхнего монитора).
-- Пакеты языков кэшируются; скан `models\` повторяется при каждом открытии меню — pack, уроненный на лету, появится сразу.
-- Иконки: трей и окно виджета — один общий DIB через `CreateIconIndirect` (32 px, создаётся один раз за жизнь); иконка exe — отдельный ресурс `.ico` (16–256 px).
+- The app is single-threaded for the UI: ephemeral state (recording, buffer, language) lives in memory, settings in the ini.
+- Multi-monitor: the menu and bubble are clamped to the virtual screen (negative coordinates of a left/top monitor are taken into account).
+- Language packs are cached; the `models\` scan repeats on every menu open — a pack dropped in on the fly shows up immediately.
+- Icons: the tray and the widget window share one DIB via `CreateIconIndirect` (32 px, created once per lifetime); the exe icon is a separate `.ico` resource (16–256 px).
 
-## 📄 Лицензия
+## 📄 License
 
-Код — **MIT** ([LICENSE](LICENSE)). Языковая модель и раннер tinyasr распространяются
-авторами [tinyasr](https://github.com/dkaraush/tinyasr) под **Apache-2.0**, детектор
-тишины Silero VAD — под **MIT**.
+The code is **MIT** ([LICENSE](LICENSE)). The tinyasr language model and runner are
+distributed by the [tinyasr](https://github.com/dkaraush/tinyasr) authors under
+**Apache-2.0**; the Silero VAD silence detector is under **MIT**.
