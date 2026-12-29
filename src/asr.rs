@@ -138,20 +138,21 @@ pub fn threads() -> usize {
 }
 
 /// Load the model for the user's language: the pack carrying it, or the
-/// first pack when the language is unknown.
-pub fn load_models(lang: &str) -> Models {
+/// first pack when the language is unknown. Err carries the reason for the
+/// startup dialog (no packs at all, or a broken models/ content).
+pub fn load_models(lang: &str) -> Result<Models, String> {
     let ps = packs();
     let pick = ps
         .iter()
         .find(|p| pack_langs(p).iter().any(|c| c == lang))
         .or_else(|| ps.first())
         .cloned()
-        .expect("no model packs (*.tzf) in models/");
+        .ok_or_else(|| "no model packs (*.tzf) in models/".to_string())?;
     let threads = threads();
     println!("Loading models from {} ...", models_dir().display());
-    let models = load_pack(&pick, threads).unwrap_or_else(|e| panic!("failed to load models: {e}"));
+    let models = load_pack(&pick, threads).map_err(|e| e.to_string())?;
     println!("Loaded {} . Languages: {:?} (threads: {threads})", pick.display(), models.langs());
-    models
+    Ok(models)
 }
 
 /// Join words into text honoring the `join` flag (no space before the word).

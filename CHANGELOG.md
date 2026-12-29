@@ -2,6 +2,14 @@
 
 All notable changes to this project, tagged in git (`vX.Y.Z`).
 
+## [1.2.4] - 2026-12-30
+
+- A missing or empty `models\` folder no longer kills the app silently:
+  `load_models` returns Err and startup shows a localized MessageBox
+  ("Модели речи не найдены…" / "Speech models not found…") with the
+  concrete reason, then exits with code 1. The windows subsystem has no
+  console, so the panic path was invisible to the user.
+
 ## [1.2.3] - 2026-12-30
 
 - The exe carries a real icon now: `assets\app.ico` (the tray mic design —

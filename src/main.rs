@@ -54,7 +54,16 @@ fn main() {
     let settings = Settings::load();
     // Models come after settings: the saved language picks the model pack
     // to load (the user may have dropped extra .tzf files into models/).
-    let models = asr::load_models(&settings.lang);
+    // A broken install shows a dialog instead of dying silently (no console
+    // in this subsystem).
+    let models = match asr::load_models(&settings.lang) {
+        Ok(m) => m,
+        Err(e) => {
+            let u = crate::i18n::ui(&settings.lang);
+            win32::error_box(&crate::i18n::fill(u.models_err, &[&e]));
+            std::process::exit(1);
+        }
+    };
     if selftest {
         asr::selftest(&models);
         return;

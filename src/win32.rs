@@ -79,6 +79,16 @@ pub fn first_instance() -> bool {
     }
 }
 
+/// Modal error dialog for the pre-window phase: with the windows subsystem
+/// there is no console, so a broken install (e.g. missing models/) would
+/// otherwise die silently with no clue on screen.
+pub fn error_box(text: &str) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
+    let t = widestr(APP_NAME);
+    let x = widestr(text);
+    unsafe { MessageBoxW(std::ptr::null_mut(), x.as_ptr(), t.as_ptr(), MB_OK | MB_ICONERROR) };
+}
+
 /// System UI language as a decode code: "ru" for Russian locales, "en" for
 /// everything else (the two interface languages the app has).
 pub fn system_lang() -> &'static str {

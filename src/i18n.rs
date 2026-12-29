@@ -50,6 +50,7 @@ pub struct Ui {
     pub tray_err: &'static str,
     pub hook_err: &'static str,
     pub icon_err: &'static str,
+    pub models_err: &'static str,
     // --- log lines ---
     pub hotkey_fail: &'static str,
     pub log_hotkey_fail: &'static str,
@@ -116,6 +117,7 @@ pub const RU: Ui = Ui {
     tray_err: "Ошибка окна трея: {}",
     hook_err: "Ошибка хука клавиатуры: {} (работает резервный опрос)",
     icon_err: "Ошибка иконки: {}",
+    models_err: "Модели речи не найдены.\n\nРядом с EasyVoice2Text.exe должна лежать папка models\\ с файлами .tzf (языковой пак), silero_vad.onnx и tinypar.tpar.\n\nДетали: {}",
     hotkey_fail: "(хоткей {} не зарегистрирован: {})",
     log_hotkey_fail: "(лог-хоткей {} не зарегистрирован: {})",
     ready: "Готово. Хоткей: {} — старт/стоп; правый клик по микрофону — настройки; Ctrl+Shift+D — лог.",
@@ -181,6 +183,7 @@ pub const EN: Ui = Ui {
     tray_err: "Tray window error: {}",
     hook_err: "Keyboard hook error: {} (polling fallback active)",
     icon_err: "Icon error: {}",
+    models_err: "Speech models not found.\n\nA models\\ folder next to EasyVoice2Text.exe must hold the .tzf pack, silero_vad.onnx and tinypar.tpar.\n\nDetails: {}",
     hotkey_fail: "(hotkey {} failed to register: {})",
     log_hotkey_fail: "(log hotkey {} failed to register: {})",
     ready: "Ready. Hotkey: {} — start/stop; right-click the mic — settings; Ctrl+Shift+D — log.",
