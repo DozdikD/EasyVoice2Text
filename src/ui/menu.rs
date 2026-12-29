@@ -520,17 +520,4 @@ fn menu_body(a: &mut App, ui: &mut egui::Ui, ctx: &Context, close: &mut bool) {
         *close = true;
         a.quitting = true;
     }
-
-    // --- Version footer ---
-    ui.add_space(6.0);
-    ui.with_layout(
-        egui::Layout::centered_and_justified(egui::Direction::LeftToRight),
-        |ui| {
-            ui.label(
-                egui::RichText::new(format!("v{}", env!("CARGO_PKG_VERSION")))
-                    .small()
-                    .color(ui.visuals().text_color()),
-            );
-        },
-    );
 }
