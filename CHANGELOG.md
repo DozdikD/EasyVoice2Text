@@ -2,6 +2,11 @@
 
 All notable changes to this project, tagged in git (`vX.Y.Z`).
 
+## [1.0.2] - 2026-12-30
+
+- Settings: the custom-grace segment index is derived from the preset list
+  length instead of a hardcoded 3 (survives future presets).
+
 ## [1.0.1] - 2026-12-30
 
 - Console log lines now carry a `[HH:MM:SS]` timestamp (the console promised
