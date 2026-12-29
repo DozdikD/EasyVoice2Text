@@ -393,11 +393,22 @@ fn menu_body(a: &mut App, ui: &mut egui::Ui, ctx: &Context, close: &mut bool) {
         }
     };
     let lang_labels: Vec<String> = langs.iter().map(|c| lang_name(c)).collect();
-    let cur_idx = langs.iter().position(|c| *c == a.settings.lang).unwrap_or(0);
+    // A saved code missing from the list (its pack was dropped while the
+    // app ran): index MAX keeps "no selection" honest — the combo shows the
+    // stale code and any real pick replaces it (idx < langs.len() < MAX).
+    let cur_idx = langs
+        .iter()
+        .position(|c| *c == a.settings.lang)
+        .unwrap_or(usize::MAX);
     let mut idx = cur_idx;
     let combo_w = ui.available_width();
     egui::ComboBox::from_id_salt("lang_pick")
-        .selected_text(lang_labels.get(cur_idx).cloned().unwrap_or_default())
+        .selected_text(
+            lang_labels
+                .get(cur_idx)
+                .cloned()
+                .unwrap_or_else(|| a.settings.lang.clone()),
+        )
         .width(combo_w)
         .show_ui(ui, |ui| {
             for (i, o) in lang_labels.iter().enumerate() {

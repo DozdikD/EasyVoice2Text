@@ -2,6 +2,18 @@
 
 All notable changes to this project, tagged in git (`vX.Y.Z`).
 
+## [1.1.4] - 2026-12-30
+
+- Fixed a panic when the decode language was switched during recording: the
+  running recording is now settled (and pasted) before the model pack swaps.
+- A PTT release no longer stops a hold that started in toggle mode when PTT
+  was switched on mid-hold (the documented behaviour).
+- The language combo shows the stale code when its pack disappears from
+  `models\`; any pick then replaces it.
+- `grace_ms` from a hand-edited ini is clamped into 1..60 s like the custom
+  pause (a 0 ms grace auto-stopped on the first silent frame).
+- A failed mic-icon creation is no longer cached: the next call retries.
+
 ## [1.1.3] - 2026-12-30
 
 - Restored the 1.1.0 behaviour: a first launch without a settings file

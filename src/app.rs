@@ -226,6 +226,12 @@ impl App {
         if code == self.settings.lang {
             return Ok(());
         }
+        // A switch mid-dictation settles the running recording first: the
+        // swap below drops the session, and the live loop would otherwise
+        // unwrap a missing one (or silently lose the dictation).
+        if self.mode() == Mode::Recording {
+            finish_recording();
+        }
         if !self.models.langs().contains(&code) {
             let pack = crate::asr::pack_for(code)
                 .ok_or_else(|| format!("no model pack carries \"{code}\""))?;
@@ -827,8 +833,11 @@ impl eframe::App for VoiceApp {
                             // A hold that started in toggle mode keeps
                             // toggling even if PTT was switched on mid-hold:
                             // only a hold that began as PTT ends on release.
+                            // (The release event's `ptt` snapshot is taken
+                            // NOW, so it cannot tell the hold's origin —
+                            // `ptt_rec`/`toggle_hold` do.)
                             if self.app.mode() == Mode::Recording
-                                && (ptt || !self.app.toggle_hold)
+                                && (self.app.ptt_rec || !self.app.toggle_hold)
                             {
                                 finish_recording();
                             }

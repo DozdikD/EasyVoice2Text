@@ -159,6 +159,11 @@ impl Settings {
         s.custom_grace_ms = s
             .custom_grace_ms
             .clamp(*CUSTOM_GRACE_SECS.start() * 1000, *CUSTOM_GRACE_SECS.end() * 1000);
+        // Same guard for the preset grace: a hand-edited 0 would auto-stop
+        // the recording on its first silent frame.
+        s.grace_ms = s
+            .grace_ms
+            .clamp(*CUSTOM_GRACE_SECS.start() * 1000, *CUSTOM_GRACE_SECS.end() * 1000);
         s
     }
 

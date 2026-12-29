@@ -811,11 +811,17 @@ unsafe extern "system" fn tray_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
 /// run leaks at most one HICON — destroyed in `remove_tray` on exit.
 static MIC_ICON: Mutex<Option<usize>> = Mutex::new(None);
 
-/// The cached mic icon, created on first use (hook or UI thread).
+/// The cached mic icon, created on first use (hook or UI thread). A failed
+/// creation is NOT cached: the next call retries instead of pinning the
+/// empty icon for the whole run.
 pub fn mic_icon() -> usize {
     let mut g = MIC_ICON.lock().unwrap();
     if g.is_none() {
-        *g = Some(unsafe { make_mic_icon() });
+        let h = unsafe { make_mic_icon() };
+        if h != 0 {
+            *g = Some(h);
+        }
+        return h;
     }
     g.unwrap()
 }
