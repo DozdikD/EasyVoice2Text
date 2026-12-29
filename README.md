@@ -45,10 +45,9 @@
 Большинство инструментов в духе Wispr Flow везут модели уровня Whisper:
 сотни MB и часто GPU. EasyVoice2Text — противоположный полюс: **56 MB
 весь набор**, INT4 tinyasr на чистом CPU, мгновенный старт, и всё нужное
-каждый день в комплекте: виджет-подсказка, автоостоп Silero и автопаст,
-который работает везде — в любом приложении, где мигает курсор: Notepad,
-браузер, терминал, TUI (OpenCode включительно). Плюс паки ru/en/uk из
-коробки.
+каждый день в комплекте: виджет-подсказка, автоостоп Silero и автопаст в
+любое текстовое поле — в Notepad, браузере, терминале, TUI (OpenCode
+включительно). Плюс паки ru/en/uk из коробки.
 
 ## ⚡ Как это работает
 
@@ -187,9 +186,9 @@ folder — done.
 Most Wispr-Flow-style tools ship Whisper-class models: hundreds of MB and
 often a GPU. EasyVoice2Text is the opposite pole — **56 MB total**, INT4
 tinyasr on plain CPU, instant start, and the trio you actually use every
-day: a hint widget, Silero autostop, and auto-paste that works everywhere —
-any app with a blinking cursor: Notepad, browsers, terminals, TUIs
-(OpenCode included). Plus ru/en/uk language packs out of the box.
+day: a hint widget, Silero autostop, and auto-paste into any text field —
+Notepad, browsers, terminals, TUIs (OpenCode included). Plus ru/en/uk
+language packs out of the box.
 
 ## ⚡ How it works
 
