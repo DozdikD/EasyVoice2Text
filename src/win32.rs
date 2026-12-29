@@ -35,6 +35,7 @@ use crate::app::{app, Mode};
 
 /// Program name shown in UI headers.
 pub const APP_NAME: &str = "EasyVoice2Text";
+pub const APP_HEADER: &str = "EasyVoice2Text By Dozdik";
 
 /// Window titles of the viewports (shared with the window lookups).
 pub const WIDGET_TITLE: &str = APP_NAME;

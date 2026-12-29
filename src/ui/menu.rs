@@ -147,7 +147,7 @@ pub fn draw_menu(a: &mut App, ctx: &Context) {
                     )),
             )
             .show(ui, |ui| {
-                if glass_header(ui, ctx, crate::win32::APP_NAME) {
+                if glass_header(ui, ctx, crate::win32::APP_HEADER) {
                     close = true;
                 }
                 ui.add_space(6.0);
