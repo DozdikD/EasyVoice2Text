@@ -232,11 +232,12 @@ impl App {
         let mut settings = settings;
         settings.log_visible = false;
         // A saved grace outside the preset list means the "custom" segment
-        // was active: keep the value and select it (index 3).
+        // was active: keep the value and select it (the slot after the last
+        // preset, never a hardcoded index).
         let grace_choice = GRACE_CHOICES_MS
             .iter()
             .position(|&m| m == settings.grace_ms)
-            .unwrap_or(3) as u8;
+            .unwrap_or(GRACE_CHOICES_MS.len()) as u8;
         // A stale/foreign language code would panic every session: fall back
         // to Russian when the model does not carry the saved one.
         if !crate::asr::DECODE_LANGS.iter().any(|(c, _)| *c == settings.lang) {
