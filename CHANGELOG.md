@@ -2,6 +2,13 @@
 
 All notable changes to this project, tagged in git (`vX.Y.Z`).
 
+## [1.2.3] - 2026-12-30
+
+- The exe carries a real icon now: `assets\app.ico` (the tray mic design —
+  dark rounded square, red recording glow, light mic) rendered at 16–256 px
+  and embedded as a Win32 resource via `build.rs` + `winres`, so Explorer,
+  the taskbar and alt-tab show it instead of the default one.
+
 ## [1.2.2] - 2026-12-30
 
 - A left click on the widget while the settings menu is open now only
