@@ -1,6 +1,6 @@
 <div align="center">
 
-[Русский](README.md) · **English**
+[Русский](./README.md) · **English**
 
 # 🎙️ EasyVoice2Text
 
