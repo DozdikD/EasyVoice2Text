@@ -5,8 +5,17 @@
 //! from the packs found in the models folder — nothing is hardcoded here.
 
 use std::path::PathBuf;
+use std::sync::Mutex;
 
 use tinyasr::{Event, Models, Session, Word};
+
+/// Default pack: always sorted first in the menu list.
+const DEFAULT_PACK: &str = "en-ru-uk";
+
+/// Cached scan of models/ (set on first use, dropped by `refresh_packs`).
+static PACK_CACHE: Mutex<Option<Vec<PathBuf>>> = Mutex::new(None);
+/// Cached language codes across all packs (same lifecycle).
+static LANG_CACHE: Mutex<Option<Vec<String>>> = Mutex::new(None);
 
 /// Find models/ by walking up the parent directories from the executable
 /// (works when launched from target/release or the project root), then fall
@@ -35,27 +44,38 @@ fn has_tzf(m: &std::path::Path) -> bool {
         .unwrap_or(false)
 }
 
-/// All model packs in the models folder. The bundled default (`en-ru-uk`)
-/// comes first, the rest is alphabetical; codes within a pack follow the
-/// file stem order.
-pub fn packs() -> Vec<PathBuf> {
-    let dir = models_dir();
-    let mut v: Vec<PathBuf> = std::fs::read_dir(&dir)
-        .map(|rd| {
-            rd.filter_map(|e| e.ok())
-                .map(|e| e.path())
-                .filter(|p| p.extension().is_some_and(|x| x == "tzf"))
-                .collect()
-        })
-        .unwrap_or_default();
-    v.sort_by(|a, b| {
-        let ka = a.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-        let kb = b.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-        let da = ka == "en-ru-uk";
-        let db = kb == "en-ru-uk";
-        db.then_some(()).cmp(&da.then_some(())).then_with(|| ka.cmp(&kb))
-    });
-    v
+/// Forget the cached scans so the next access re-reads models/ (called when
+/// the menu opens, so a pack dropped while the app runs shows up).
+pub fn refresh_packs() {
+    *PACK_CACHE.lock().unwrap() = None;
+    *LANG_CACHE.lock().unwrap() = None;
+}
+
+/// All model packs in the models folder, cached after the first scan. The
+/// bundled default (`en-ru-uk`) comes first, the rest is alphabetical; codes
+/// within a pack follow the file stem order.
+fn packs() -> Vec<PathBuf> {
+    let mut g = PACK_CACHE.lock().unwrap();
+    if g.is_none() {
+        let dir = models_dir();
+        let mut v: Vec<PathBuf> = std::fs::read_dir(&dir)
+            .map(|rd| {
+                rd.filter_map(|e| e.ok())
+                    .map(|e| e.path())
+                    .filter(|p| p.extension().is_some_and(|x| x == "tzf"))
+                    .collect()
+            })
+            .unwrap_or_default();
+        v.sort_by_cached_key(|p| {
+            let k = p
+                .file_stem()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_default();
+            (k != DEFAULT_PACK, k)
+        });
+        *g = Some(v);
+    }
+    g.clone().unwrap_or_default()
 }
 
 /// Language codes of one pack: its stem split on `-`.
@@ -76,22 +96,26 @@ pub fn pack_for(code: &str) -> Option<PathBuf> {
         .find(|p| pack_langs(p).iter().any(|c| c == code))
 }
 
-/// Every language code across all packs, deduplicated (the active default
-/// pack's languages come first), in menu order.
+/// Every language code across all packs, deduplicated (the first pack's
+/// languages come first), in menu order. Cached like `packs()`.
 pub fn all_lang_codes() -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    for p in packs() {
-        for c in pack_langs(&p) {
-            if !out.contains(&c) {
-                out.push(c);
+    let mut g = LANG_CACHE.lock().unwrap();
+    if g.is_none() {
+        let mut out: Vec<String> = Vec::new();
+        for p in packs() {
+            for c in pack_langs(&p) {
+                if !out.contains(&c) {
+                    out.push(c);
+                }
             }
         }
+        *g = Some(out);
     }
-    out
+    g.clone().unwrap_or_default()
 }
 
 /// Load one pack with the shared VAD / punctuation models and threads.
-pub fn load_pack(asr: &std::path::Path) -> Result<Models, &'static str> {
+pub fn load_pack(asr: &std::path::Path, threads: usize) -> Result<Models, &'static str> {
     let dir = models_dir();
     let vad = dir.join("silero_vad.onnx");
     let para = dir.join("tinypar.tpar");
@@ -99,23 +123,32 @@ pub fn load_pack(asr: &std::path::Path) -> Result<Models, &'static str> {
     if para.exists() {
         models.set_para_file(Some(&para)).ok();
     }
-    let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
     models.set_threads(threads);
     Ok(models)
 }
 
+/// Worker-thread count shared by the model loads and the startup log.
+pub fn threads() -> usize {
+    std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4)
+}
+
 /// Load the model for the user's language: the pack carrying it, or the
-/// first pack when the language is unknown. Returns the models and the pack
-/// file they came from.
-pub fn load_models(lang: &str) -> (Models, PathBuf) {
-    let dir = models_dir();
+/// first pack when the language is unknown.
+pub fn load_models(lang: &str) -> Models {
     let ps = packs();
-    let pick = pack_for(lang).or_else(|| ps.first().cloned()).unwrap_or_else(|| dir.join("en-ru-uk.tzf"));
-    println!("Loading models from {} ...", dir.display());
-    let models = load_pack(&pick).unwrap_or_else(|e| panic!("failed to load models: {e}"));
-    let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
-    println!("Loaded. Languages: {:?} (threads: {threads})", models.langs());
-    (models, pick)
+    let pick = ps
+        .iter()
+        .find(|p| pack_langs(p).iter().any(|c| c == lang))
+        .or_else(|| ps.first())
+        .cloned()
+        .expect("no model packs (*.tzf) in models/");
+    let threads = threads();
+    println!("Loading models from {} ...", models_dir().display());
+    let models = load_pack(&pick, threads).unwrap_or_else(|e| panic!("failed to load models: {e}"));
+    println!("Loaded {} . Languages: {:?} (threads: {threads})", pick.display(), models.langs());
+    models
 }
 
 /// Join words into text honoring the `join` flag (no space before the word).

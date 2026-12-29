@@ -504,6 +504,8 @@ pub fn draw_widget(a: &mut App, ctx: &Context, ui: &mut egui::Ui) {
     if response.secondary_clicked() && !a.drag_moved {
         a.menu_open = !a.menu_open;
         if a.menu_open {
+            // Re-scan models/ so a pack dropped while the app runs shows up.
+            crate::asr::refresh_packs();
             a.menu_at = Some(std::time::Instant::now());
             a.menu_base = None;
             a.menu_arm = 1;

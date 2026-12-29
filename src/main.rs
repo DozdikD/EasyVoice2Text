@@ -50,7 +50,7 @@ fn main() {
     let settings = Settings::load();
     // Models come after settings: the saved language picks the model pack
     // to load (the user may have dropped extra .tzf files into models/).
-    let (models, models_pack) = asr::load_models(&settings.lang);
+    let models = asr::load_models(&settings.lang);
     if std::env::args().any(|a| a == "--selftest") {
         asr::selftest(&models);
         return;
@@ -96,7 +96,7 @@ fn main() {
             });
 
             let va = VoiceApp {
-                app: App::new(models, models_pack, settings, host, audio_tx, audio_rx, hotkey_rx, key_rx),
+                app: App::new(models, settings, host, audio_tx, audio_rx, hotkey_rx, key_rx),
             };
             install_fonts(&cc.egui_ctx);
             let mut boxed = Box::new(va);

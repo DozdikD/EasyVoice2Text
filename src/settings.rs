@@ -91,15 +91,16 @@ impl Settings {
     pub fn load() -> Settings {
         let mut s = Settings::default();
         // No saved language yet: follow the Windows UI language instead of
-        // the hardcoded default.
+        // the hardcoded default (probed once, three exit paths below).
+        let sys_lang = crate::win32::system_lang().to_string();
         let mut lang_saved = false;
         let Some(p) = Settings::path() else {
-            s.lang = crate::win32::system_lang().to_string();
+            s.lang = sys_lang;
             return s;
         };
         Self::migrate_legacy(&p);
         let Ok(txt) = std::fs::read_to_string(&p) else {
-            s.lang = crate::win32::system_lang().to_string();
+            s.lang = sys_lang;
             return s;
         };
         // A BOM (editor-saved ini) would glue onto the first key and
@@ -151,7 +152,7 @@ impl Settings {
             }
         }
         if !lang_saved {
-            s.lang = crate::win32::system_lang().to_string();
+            s.lang = sys_lang;
         }
         // Clamp the custom pause into the menu's documented 1..60 s range:
         // a hand-edited ini must not produce a 0 ms or hour-long pause.

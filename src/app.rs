@@ -207,8 +207,6 @@ pub struct App {
     /// the push-to-talk flag snapshot taken at event time.
     pub hotkey_rx: mpsc::Receiver<(GlobalHotKeyEvent, bool)>,
     pub models: Models,
-    /// The `.tzf` file `models` was loaded from (language menu swaps it).
-    pub models_pack: std::path::PathBuf,
     pub quitting: bool,
 }
 
@@ -234,10 +232,10 @@ impl App {
             // Drop the running session before its models move out from
             // under it (Session borrows `models` through the app pointer).
             self.session = None;
-            let m = crate::asr::load_pack(&pack).map_err(|e| e.to_string())?;
+            let m =
+                crate::asr::load_pack(&pack, crate::asr::threads()).map_err(|e| e.to_string())?;
             self.models = m;
-            self.models_pack = pack;
-            log_line(&format!("model pack: {}", self.models_pack.display()));
+            log_line(&format!("model pack: {}", pack.display()));
         }
         self.settings.lang = code.to_string();
         self.settings.save();
@@ -247,7 +245,6 @@ impl App {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         models: Models,
-        models_pack: std::path::PathBuf,
         settings: Settings,
         host: cpal::Host,
         audio_tx: mpsc::Sender<Vec<f32>>,
@@ -368,7 +365,6 @@ impl App {
             audio_rx,
             hotkey_rx,
             models,
-            models_pack,
             quitting: false,
             settings,
         }
@@ -674,6 +670,8 @@ impl eframe::App for VoiceApp {
                 self.app.collapse_base = None;
             }
             self.app.menu_open = true;
+            // Re-scan models/ so a pack dropped while the app runs shows up.
+            crate::asr::refresh_packs();
             self.app.menu_at = Some(Instant::now());
             self.app.menu_base = None;
             self.app.menu_arm = 1;
