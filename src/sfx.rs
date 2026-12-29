@@ -48,7 +48,9 @@ impl Sfx {
             .build_output_stream(
                 cfg,
                 move |data: &mut [f32], _| {
-                    let mut q = q.lock().unwrap();
+                    // Poison-tolerant: the queue is plain audio data, a
+                    // panicked producer must not kill the stream.
+                    let mut q = q.lock().unwrap_or_else(|e| e.into_inner());
                     for s in data.iter_mut() {
                         *s = q.pop_front().unwrap_or(0.0);
                     }

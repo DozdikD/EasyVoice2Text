@@ -10,6 +10,17 @@ use egui::{Color32, Context, Pos2, Rect, Shape, ViewportCommand};
 use crate::app::{toggle_recording, App, Mode};
 use crate::ui::shared::{screen_rect_pt, set_widget_visible, widget_rect, WIDGET_PT};
 
+/// Persist the widget's resting spot (virtual top-left of the full-size
+/// disc, so the saved position survives collapses and drives the
+/// spawn/collapse geometry).
+fn persist_widget_pos(ctx: &Context, a: &mut App) {
+    if let Some(r) = ctx.input(|i| i.viewport().outer_rect) {
+        a.settings.overlay_x = Some((r.center().x - WIDGET_PT / 2.0).round() as i32);
+        a.settings.overlay_y = Some((r.center().y - WIDGET_PT / 2.0).round() as i32);
+        a.settings.save();
+    }
+}
+
 /// Theme-matched widget colors: glyph foreground, halo glow, recording ring
 /// and hotkey-capture ring.
 struct Palette {
@@ -137,7 +148,7 @@ pub fn draw_widget(a: &mut App, ctx: &Context, ui: &mut egui::Ui) {
     }
     let (fade, pop) = match a.spawn_at {
         Some(t0) => {
-            // Lead offset: the window becomes visible ~150 ms after the
+            // Lead offset: the window becomes visible ~120 ms after the
             // hotkey/tray click, so the curve must stay at zero until then,
             // otherwise most of the pop is over before the first frame.
             let k = ((t0.elapsed().as_secs_f32() - 0.12) / 0.6).clamp(0.0, 1.0);
@@ -219,6 +230,11 @@ pub fn draw_widget(a: &mut App, ctx: &Context, ui: &mut egui::Ui) {
                     a.collapse_at = None;
                     a.collapse_base = None;
                     set_widget_visible(ctx, false);
+                    // Tray-collapse with the menu open: hiding the root
+                    // stops eframe's passes, so close the menu window too.
+                    // menu_open stays set — the normal draw path re-shows
+                    // the viewport when the widget returns.
+                    crate::ui::menu::set_menu_visible(ctx, false);
                     (0.0, 0.0)
                 } else {
                     // pop = 1 - s keeps sc = 0.35 + 0.65 * pop inside the
@@ -250,8 +266,10 @@ pub fn draw_widget(a: &mut App, ctx: &Context, ui: &mut egui::Ui) {
     a.ripple_ph += dt * (0.45 + 1.30 * a.lvl_smooth);
     let c32 = |rgb: [u8; 3], alpha: f32| premul(rgb, alpha * fade);
     // Shared breathing phase for the recording animation (ring alpha, disc
-    // rim glow), so all recording cues pulse in sync.
-    let breath = 0.5 + 0.5 * ((a.pulse as f32) * 0.2).sin();
+    // rim glow), so all recording cues pulse in sync. The frame counter is
+    // wrapped before the float cast: past 2^24 frames the cast loses phase
+    // precision (the argument is periodic, so the wrap is invisible).
+    let breath = 0.5 + 0.5 * (((a.pulse % 31416) as f32) * 0.2).sin();
     let recording = a.mode() == Mode::Recording;
     // The disc breathes slightly with the voice while recording.
     let disc_r = radius * 0.60 * (if recording { 1.0 + 0.05 * a.lvl_smooth } else { 1.0 });
@@ -466,11 +484,7 @@ pub fn draw_widget(a: &mut App, ctx: &Context, ui: &mut egui::Ui) {
         // Release after a real drag: persist the drop spot so the saved
         // position survives collapses and drives the spawn/collapse
         // geometry (the drag_stopped event alone never fires under OS drag).
-        if let Some(r) = ctx.input(|i| i.viewport().outer_rect) {
-            a.settings.overlay_x = Some((r.center().x - WIDGET_PT / 2.0).round() as i32);
-            a.settings.overlay_y = Some((r.center().y - WIDGET_PT / 2.0).round() as i32);
-            a.settings.save();
-        }
+        persist_widget_pos(ctx, a);
     }
     if a.drag_prev.is_some() && !response.is_pointer_button_down_on() {
         a.drag_prev = None;
@@ -479,13 +493,8 @@ pub fn draw_widget(a: &mut App, ctx: &Context, ui: &mut egui::Ui) {
         a.drag_moved = true;
     }
     if response.drag_stopped() {
-        // Persist wherever the user dropped the widget (virtual top-left
-        // of the full-size disc, so the saved spot survives collapses).
-        if let Some(r) = ctx.input(|i| i.viewport().outer_rect) {
-            a.settings.overlay_x = Some((r.center().x - WIDGET_PT / 2.0).round() as i32);
-            a.settings.overlay_y = Some((r.center().y - WIDGET_PT / 2.0).round() as i32);
-            a.settings.save();
-        }
+        // Persist wherever the user dropped the widget.
+        persist_widget_pos(ctx, a);
     }
     if response.clicked() && !a.drag_moved {
         toggle_recording();

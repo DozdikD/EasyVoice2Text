@@ -88,6 +88,9 @@ pub struct App {
     /// True while the current recording was started by a push-to-talk press:
     /// release finishes it even if the PTT checkbox was toggled off mid-hold.
     pub ptt_rec: bool,
+    /// True while a hotkey hold started in toggle mode (not PTT): switching
+    /// PTT on mid-hold must not turn the release into a stop.
+    pub toggle_hold: bool,
     /// Capture keys forwarded from the hook thread (vk code + modifiers
     /// read on the hook thread at the moment of the event).
     pub key_rx: mpsc::Receiver<(u32, Modifiers)>,
@@ -258,6 +261,7 @@ impl App {
             log_hist: Vec::new(),
             log_rx,
             ptt_rec: false,
+            toggle_hold: false,
             key_rx,
             session: None,
             buf: Vec::new(),
@@ -663,6 +667,9 @@ impl eframe::App for VoiceApp {
             self.app.vis_synced = Some(want);
             if want {
                 ui::shared::set_widget_visible(ctx, want);
+                // A tray-collapse hid the menu window while menu_open stayed
+                // set: re-show it now that the root renders frames again.
+                ui::menu::set_menu_visible(ctx, self.app.menu_open);
             }
             ui::shared::set_log_visible(ctx, self.app.settings.overlay_visible);
             ui::shared::set_hint_visible(ctx, want);
@@ -714,6 +721,9 @@ impl eframe::App for VoiceApp {
                 self.app.collapse_at = None;
                 self.app.collapse_base = None;
                 ui::shared::set_widget_visible(ctx, want);
+                // Mirror of the collapse-hide: a menu open across the
+                // collapse comes back with the widget.
+                ui::menu::set_menu_visible(ctx, self.app.menu_open);
                 // Shown only because dictation started while collapsed to the
                 // tray: play the spawn animation instead of popping in.
                 if !self.app.settings.overlay_visible {
@@ -771,17 +781,25 @@ impl eframe::App for VoiceApp {
                             if self.app.mode() != Mode::Recording {
                                 start_recording();
                                 self.app.ptt_rec = true;
+                                self.app.toggle_hold = false;
                             }
                         }
                         HotKeyState::Released => {
-                            if self.app.mode() == Mode::Recording {
+                            // A hold that started in toggle mode keeps
+                            // toggling even if PTT was switched on mid-hold:
+                            // only a hold that began as PTT ends on release.
+                            if self.app.mode() == Mode::Recording
+                                && (ptt || !self.app.toggle_hold)
+                            {
                                 finish_recording();
                             }
                             self.app.ptt_rec = false;
+                            self.app.toggle_hold = false;
                         }
                     }
                 } else if ev.state == HotKeyState::Pressed {
                     toggle_recording();
+                    self.app.toggle_hold = self.app.mode() == Mode::Recording;
                 }
             } else if ev.id == self.app.log_hotkey.id() && ev.state == HotKeyState::Pressed {
                 toggle_log();
@@ -962,7 +980,7 @@ impl eframe::App for VoiceApp {
         if self.app.settings.log_visible {
             ui::log::draw_log(&mut self.app, &ctx);
         }
-        // Welcome toast: 0.8 s after launch until ~4.5 s; recording cancels
+        // Welcome toast: 0.8 s after launch until ~7.3 s; recording cancels
         // it (the bubble then carries the live transcription instead).
         let mut welcome = false;
         if let Some(t0) = self.app.welcome_at {

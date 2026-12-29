@@ -46,6 +46,8 @@ pub struct Ui {
     // --- tray ---
     pub tray_tip: &'static str,
     pub tray_added: &'static str,
+    pub tray_err: &'static str,
+    pub hook_err: &'static str,
     pub icon_err: &'static str,
     // --- log lines ---
     pub hotkey_fail: &'static str,
@@ -109,6 +111,8 @@ pub const RU: Ui = Ui {
     welcome: "👋 Добро пожаловать, {}!",
     tray_tip: "voice2text — ЛКМ: показать/скрыть виджет",
     tray_added: "Трей добавлен: {}",
+    tray_err: "Ошибка окна трея: {}",
+    hook_err: "Ошибка хука клавиатуры: {} (работает резервный опрос)",
     icon_err: "Ошибка иконки: {}",
     hotkey_fail: "(хоткей {} не зарегистрирован: {})",
     log_hotkey_fail: "(лог-хоткей {} не зарегистрирован: {})",
@@ -171,6 +175,8 @@ pub const EN: Ui = Ui {
     welcome: "👋 Welcome, {}!",
     tray_tip: "voice2text — left-click: show/hide widget",
     tray_added: "Tray added: {}",
+    tray_err: "Tray window error: {}",
+    hook_err: "Keyboard hook error: {} (polling fallback active)",
     icon_err: "Icon error: {}",
     hotkey_fail: "(hotkey {} failed to register: {})",
     log_hotkey_fail: "(log hotkey {} failed to register: {})",

@@ -117,6 +117,11 @@ impl Settings {
                 _ => {}
             }
         }
+        // Clamp the custom pause into the menu's documented 1..60 s range:
+        // a hand-edited ini must not produce a 0 ms or hour-long pause.
+        s.custom_grace_ms = s
+            .custom_grace_ms
+            .clamp(*CUSTOM_GRACE_SECS.start() * 1000, *CUSTOM_GRACE_SECS.end() * 1000);
         s
     }
 

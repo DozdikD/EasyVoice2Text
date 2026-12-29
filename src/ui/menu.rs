@@ -16,6 +16,13 @@ fn menu_vp() -> egui::ViewportId {
     egui::ViewportId::from_hash_of("v2t_menu")
 }
 
+/// Show/hide the menu window directly. Collapsing the widget to the tray
+/// hides the root window, which stops eframe's passes: an orphaned menu
+/// viewport would stay on screen forever, so the hide paths call this.
+pub fn set_menu_visible(ctx: &Context, on: bool) {
+    ctx.send_viewport_cmd_to(menu_vp(), ViewportCommand::Visible(on));
+}
+
 /// Width of the settings menu window in points.
 const MENU_WIDTH: f32 = 330.0;
 
@@ -31,7 +38,7 @@ pub fn draw_menu(a: &mut App, ctx: &Context) {
     } else {
         (wr.min.x - 8.0 - MENU_WIDTH).max(sr.min.x + 8.0)
     };
-    let y = (wr.center().y - 190.0)
+    let y = (wr.center().y - a.menu_h / 2.0)
         .clamp(sr.min.y + 8.0, (sr.max.y - a.menu_h - 8.0).max(sr.min.y + 8.0));
     let pos = Pos2::new(x, y);
     let mut builder = ViewportBuilder::default()
@@ -264,7 +271,12 @@ fn segment_row(ui: &mut egui::Ui, labels: &[String], anim: f32) -> Option<usize>
     }
     if response.clicked() {
         let pos = response.interact_pointer_pos()?;
-        Some((((pos.x - inner.min.x) / w) as usize).min(n - 1))
+        // A click in the container's padding must not select segment 0.
+        if inner.contains(pos) {
+            Some((((pos.x - inner.min.x) / w) as usize).min(n - 1))
+        } else {
+            None
+        }
     } else {
         None
     }
@@ -483,6 +495,13 @@ fn menu_body(a: &mut App, ui: &mut egui::Ui, ctx: &Context, close: &mut bool) {
         // Collapse to the tray: the console hides with the widget.
         set_widget_visible(ctx, !hide);
         set_log_visible(ctx, !hide);
+        if hide {
+            // The root hides this very frame and eframe runs no further
+            // pass: close the menu window here, or it stays orphaned.
+            // (Restoring needs no mirror command: draw_menu re-shows the
+            // viewport through its builder whenever menu_open is set.)
+            set_menu_visible(ctx, false);
+        }
         // Restoring plays the spawn animation like the tray toggle does;
         // the resting spot comes from the collapse preset or a capture.
         if !hide {

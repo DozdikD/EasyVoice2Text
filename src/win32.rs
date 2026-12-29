@@ -20,12 +20,13 @@ use windows_sys::Win32::Graphics::Gdi::{
     BITMAPINFOHEADER, BLACK_BRUSH, DIB_RGB_COLORS, RGBQUAD,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::System::SystemInformation::GetTickCount64;
 use windows_sys::Win32::UI::HiDpi::{
     SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP,
-    VK_CONTROL, VK_V,
+    GetAsyncKeyState, GetDoubleClickTime, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT,
+    KEYEVENTF_KEYUP, VK_CONTROL, VK_V,
 };
 use windows_sys::Win32::UI::Shell::{NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, Shell_NotifyIconW, NOTIFYICONDATAW};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
@@ -578,7 +579,16 @@ pub fn start_hook_thread(app_ptr: AppPtr, tx: mpsc::Sender<(u32, Modifiers)>, ct
         crate::app::APP.with(|c| c.set(app_ptr.get()));
         HOOK_TX.with(|t| t.replace(Some(tx)));
         HOOK_CTX.with(|c| c.replace(Some(ctx.clone())));
-        unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(kbd_hook), std::ptr::null_mut(), 0) };
+        unsafe {
+            if SetWindowsHookExW(WH_KEYBOARD_LL, Some(kbd_hook), std::ptr::null_mut(), 0).is_null()
+            {
+                let u = crate::i18n::ui(&crate::app::app().settings.lang);
+                crate::app::log_line(&crate::i18n::fill(
+                    u.hook_err,
+                    &[&GetLastError()],
+                ));
+            }
+        };
         unsafe { create_tray() };
         let mut msg: MSG = unsafe { std::mem::zeroed() };
         // Capture fallback state: per-vk down flags + previous capture mode.
@@ -591,6 +601,16 @@ pub fn start_hook_thread(app_ptr: AppPtr, tx: mpsc::Sender<(u32, Modifiers)>, ct
                     TranslateMessage(&msg);
                     DispatchMessageW(&msg);
                 }
+            }
+            // Confirm a pending tray toggle: the double-click window passed
+            // without a DBLCLK, so the click was a single click after all.
+            if TRAY_PEND.load(std::sync::atomic::Ordering::Relaxed)
+                && unsafe { GetTickCount64() } - TRAY_PEND_AT.load(std::sync::atomic::Ordering::Relaxed)
+                    >= unsafe { GetDoubleClickTime() } as u64
+            {
+                TRAY_PEND.store(false, std::sync::atomic::Ordering::Relaxed);
+                TRAY_TOGGLE.store(true, std::sync::atomic::Ordering::Relaxed);
+                wake_ui();
             }
             // Track the user's last external window as the paste target:
             // clicking the mic widget steals the foreground, and idle
@@ -651,26 +671,50 @@ const WM_TRAY: u32 = 0x8001;
 pub static TRAY_TOGGLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// A double-click or right-click also reopens the settings menu.
 pub static TRAY_MENU: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Single-click toggle waiting for the double-click window to expire: a
+/// click only counts once it can no longer turn into a double-click
+/// (shell sends UP, then DBLCLK, then a second UP).
+static TRAY_PEND: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Tick of the pending toggle / of the last DBLCLK (ms, GetTickCount64).
+static TRAY_PEND_AT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static TRAY_LAST_DBL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Wake the UI thread: a hidden root window renders no frames on its own,
+/// so a pending tray action would sit unconsumed forever.
+fn wake_ui() {
+    HOOK_CTX.with(|c| {
+        if let Some(ctx) = c.borrow().as_ref() {
+            ctx.request_repaint();
+        }
+    });
+}
 
 unsafe extern "system" fn tray_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if msg == WM_TRAY {
+        let now = unsafe { GetTickCount64() };
+        let dbl = unsafe { GetDoubleClickTime() } as u64;
         match lp as u32 {
-            WM_LBUTTONUP => TRAY_TOGGLE.store(true, std::sync::atomic::Ordering::Relaxed),
+            WM_LBUTTONUP => {
+                // Arm a pending toggle; the pump loop confirms it after the
+                // double-click window, cancelling it when a DBLCLK arrives.
+                // The second UP of a double-click lands after TRAY_LAST_DBL
+                // and is ignored here.
+                if now - TRAY_LAST_DBL.load(std::sync::atomic::Ordering::Relaxed) >= dbl {
+                    TRAY_PEND.store(true, std::sync::atomic::Ordering::Relaxed);
+                    TRAY_PEND_AT.store(now, std::sync::atomic::Ordering::Relaxed);
+                }
+            }
             WM_LBUTTONDBLCLK => {
                 // Settings gesture only: a toggle here would hide the widget
                 // right after the menu-reveal un-hid it (and vice versa).
+                TRAY_LAST_DBL.store(now, std::sync::atomic::Ordering::Relaxed);
+                TRAY_PEND.store(false, std::sync::atomic::Ordering::Relaxed);
                 TRAY_MENU.store(true, std::sync::atomic::Ordering::Relaxed);
             }
             WM_RBUTTONUP => TRAY_MENU.store(true, std::sync::atomic::Ordering::Relaxed),
             _ => {}
         }
-        // Wake the UI thread: a hidden root window renders no frames on its
-        // own, so the pending toggle would sit unconsumed forever.
-        HOOK_CTX.with(|c| {
-            if let Some(ctx) = c.borrow().as_ref() {
-                ctx.request_repaint();
-            }
-        });
+        wake_ui();
         return 0;
     }
     unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
@@ -862,6 +906,12 @@ pub unsafe fn make_mic_icon() -> usize {
     icon as usize
 }
 
+/// Log a tray-window creation failure with the last error code.
+fn tray_err() {
+    let u = crate::i18n::ui(&crate::app::app().settings.lang);
+    crate::app::log_line(&crate::i18n::fill(u.tray_err, &[&unsafe { GetLastError() }]));
+}
+
 /// Message-only window owning the tray icon. It lives on the hook thread,
 /// which is the thread that pumps its messages.
 unsafe fn create_tray() {
@@ -881,6 +931,7 @@ unsafe fn create_tray() {
         hIconSm: std::ptr::null_mut(),
     };
     if unsafe { RegisterClassExW(&wc) } == 0 {
+        tray_err();
         return;
     }
     let hwnd = unsafe {
@@ -899,6 +950,10 @@ unsafe fn create_tray() {
             std::ptr::null(),
         )
     };
+    if hwnd.is_null() {
+        tray_err();
+        return;
+    }
     let u = crate::i18n::ui(&crate::app::app().settings.lang);
     let mut tip = [0u16; 128];
     let t: Vec<u16> = u.tray_tip.encode_utf16().chain(Some(0)).collect();
