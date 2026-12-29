@@ -1,7 +1,13 @@
 [package]
 name = "easyvoice2text"
-version = "1.1.6"
+version = "1.2.0"
 edition = "2024"
+
+# The built exe keeps the program name as the UI shows it (menu header,
+# window titles, tray): EasyVoice2Text.exe, not the lowercase package name.
+[[bin]]
+name = "EasyVoice2Text"
+path = "src/main.rs"
 
 [dependencies]
 arboard = "3.7.0"

@@ -92,7 +92,7 @@
 ```powershell
 cargo build --release
 # запуск:
-target\release\easyvoice2text.exe
+target\release\EasyVoice2Text.exe
 ```
 
 Линт-гейт проекта (должен быть 0/0):
@@ -101,7 +101,7 @@ target\release\easyvoice2text.exe
 cargo clippy --release -- -D warnings
 ```
 
-Перед пересборкой запущенный `easyvoice2text.exe` надо остановить — файл занят.
+Перед пересборкой запущенный `EasyVoice2Text.exe` надо остановить — файл занят.
 
 ## Архитектура
 

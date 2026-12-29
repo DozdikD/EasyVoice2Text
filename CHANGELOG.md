@@ -2,6 +2,13 @@
 
 All notable changes to this project, tagged in git (`vX.Y.Z`).
 
+## [1.2.0] - 2026-12-30
+
+- The built exe is now `EasyVoice2Text.exe` — the same casing the menu
+  header and the window titles use — instead of the lowercase package name.
+  The autostart Run value and the single-instance guard follow the new path
+  automatically on the next launch.
+
 ## [1.1.6] - 2026-12-30
 
 - Auto-stop now keys off `ptt_rec` (this recording is a held PTT) instead of
