@@ -40,6 +40,15 @@
   качество распознавания не влияет.
 - exe собран под x86_64; на Windows-on-ARM работает через эмуляцию.
 
+## 🤔 Почему ещё одна диктовка?
+
+Большинство инструментов в духе Wispr Flow везут модели уровня Whisper:
+сотни MB и часто GPU. EasyVoice2Text — противоположный полюс: **56 MB
+весь набор**, INT4 tinyasr на чистом CPU, мгновенный старт, и всё нужное
+каждый день в комплекте: виджет-подсказка, автоостоп Silero и автопаст в
+активное окно. Плюс паки ru/en/uk из коробки и голосовой ввод для TUI
+(OpenCode включительно).
+
 ## ⚡ Как это работает
 
 1. **Хоткей** (по умолчанию `Shift+Z`) — старт записи; повторное нажатие — стоп. В режиме push-to-talk запись идёт, пока клавиша зажата.
@@ -171,6 +180,15 @@ folder — done.
 - The GPU only draws the UI (widget, bubble, menu) — it does not affect
   recognition quality.
 - The exe is built for x86_64; on Windows-on-ARM it runs through emulation.
+
+## 🤔 Why yet another dictation app?
+
+Most Wispr-Flow-style tools ship Whisper-class models: hundreds of MB and
+often a GPU. EasyVoice2Text is the opposite pole — **56 MB total**, INT4
+tinyasr on plain CPU, instant start, and the trio you actually use every
+day: a hint widget, Silero autostop, and auto-paste into the active window.
+Plus ru/en/uk language packs out of the box and voice input for TUIs
+(OpenCode included).
 
 ## ⚡ How it works
 
