@@ -1000,6 +1000,10 @@ pub unsafe fn make_mic_icon() -> usize {
 }
 
 /// Log a tray-window creation failure with the last error code.
+///
+/// NOTE: reads `settings.lang` without synchronization — the UI thread may
+/// be writing it in `select_lang`. Benign in practice: the hook thread only
+/// gets here on the rare error paths (and at startup, before the UI runs).
 fn tray_err() {
     let u = crate::i18n::ui(&crate::app::app().settings.lang);
     crate::app::log_line(&crate::i18n::fill(u.tray_err, &[&unsafe { GetLastError() }]));

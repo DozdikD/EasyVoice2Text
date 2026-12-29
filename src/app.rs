@@ -953,7 +953,14 @@ impl eframe::App for VoiceApp {
                             .to_string();
                             self.app.live_text = text.clone();
                         }
-                        Event::Eou { p, .. } if p > 0.5 && self.app.settings.autostop => {
+                        // Same `!ptt` guard as the start/timer gates: with
+                        // push-to-talk the release ends the session, so an
+                        // end-of-utterance must not auto-stop a still-held
+                        // recording.
+                        Event::Eou { p, .. }
+                            if p > 0.5 && self.app.settings.autostop
+                                && !self.app.settings.ptt =>
+                        {
                             self.app.eou_deadline = Some(
                                 Instant::now()
                                     + Duration::from_millis(self.app.settings.grace_ms),

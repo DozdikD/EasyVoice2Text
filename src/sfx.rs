@@ -84,7 +84,10 @@ impl Sfx {
 
     /// Queue a mono tone, expanded to the device channel count.
     fn push(&self, mono: &[f32]) {
-        let mut q = self.queue.lock().unwrap();
+        // Poison-tolerant like the drain callback: the queue holds plain
+        // audio data, so a panicked producer must not silence every later
+        // blip with an unwrap panic of its own.
+        let mut q = self.queue.lock().unwrap_or_else(|e| e.into_inner());
         for &s in mono {
             for _ in 0..self.ch {
                 q.push_back(s);

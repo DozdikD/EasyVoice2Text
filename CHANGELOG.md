@@ -2,6 +2,15 @@
 
 All notable changes to this project, tagged in git (`vX.Y.Z`).
 
+## [1.1.5] - 2026-12-30
+
+- Push-to-talk + auto-stop: an end-of-utterance signal no longer auto-stops
+  a recording that is still held (the same `!ptt` guard the start and
+  silence gates use — the release ends the session).
+- The recording blips queue is poison-tolerant on the producer side too,
+  matching the drain callback (a panicked producer can no longer silence
+  every later sound).
+
 ## [1.1.4] - 2026-12-30
 
 - Fixed a panic when the decode language was switched during recording: the
