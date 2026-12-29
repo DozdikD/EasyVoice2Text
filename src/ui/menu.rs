@@ -495,6 +495,19 @@ fn menu_body(a: &mut App, ui: &mut egui::Ui, ctx: &Context, close: &mut bool) {
         ));
     }
     let hide = a.settings.overlay_visible;
+    // Phone-style switch row: launch with Windows (HKCU Run value, applied
+    // immediately; the app re-points it at its own exe on every launch).
+    let aw_target = if a.settings.autostart { 1.0 } else { 0.0 };
+    a.as_w_anim = step_switch_anim(a.as_w_anim, aw_target, ctx);
+    if toggle_row(ui, a.as_w_anim, u.autostart_w) {
+        a.settings.autostart = !a.settings.autostart;
+        a.settings.save();
+        crate::win32::set_autostart(a.settings.autostart);
+        crate::app::log_line(&crate::i18n::fill(
+            u.autostart_log,
+            &[&if a.settings.autostart { u.on } else { u.off }],
+        ));
+    }
     if menu_button(ui, if hide { u.hide_mic } else { u.show_mic }) {
         *close = true;
         a.settings.overlay_visible = !hide;

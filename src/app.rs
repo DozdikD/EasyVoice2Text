@@ -133,6 +133,8 @@ pub struct App {
     pub hint_done: bool,
     /// Animated position of the gestures-hint switch knob (0..1).
     pub sw_anim: f32,
+    /// Animated knob position of the autostart switch (0..1).
+    pub as_w_anim: f32,
     /// Animated knob positions of the recording switches (0..1).
     pub ptt_anim: f32,
     pub autostop_anim: f32,
@@ -284,6 +286,7 @@ impl App {
             hint_at: None,
             hint_done: false,
             sw_anim: if settings.hint_enabled { 1.0 } else { 0.0 },
+            as_w_anim: if settings.autostart { 1.0 } else { 0.0 },
             ptt_anim: if settings.ptt { 1.0 } else { 0.0 },
             autostop_anim: if settings.autostop { 1.0 } else { 0.0 },
             sounds_anim: if settings.sounds { 1.0 } else { 0.0 },

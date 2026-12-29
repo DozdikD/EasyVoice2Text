@@ -59,6 +59,60 @@ pub fn set_dpi_awareness() {
     unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
 }
 
+/// Single-instance guard: a named session mutex. Returns true when this is
+/// the FIRST instance; a second launch finds it held and exits quietly. The
+/// handle is leaked on purpose — it must live for the whole process.
+pub fn first_instance() -> bool {
+    use windows_sys::Win32::System::Threading::CreateMutexW;
+    use windows_sys::Win32::Foundation::ERROR_ALREADY_EXISTS;
+    unsafe {
+        let name = widestr("Local\\EasyVoice2Text.SingleInstance");
+        let h = CreateMutexW(std::ptr::null_mut(), 1, name.as_ptr());
+        if h.is_null() {
+            return true; // mutex failed: let the app run anyway
+        }
+        let already = GetLastError() == ERROR_ALREADY_EXISTS;
+        // The handle is a raw pointer (no Drop): it simply stays open for
+        // the process lifetime, which is exactly what the mutex needs.
+        let _ = h;
+        !already
+    }
+}
+
+/// Autostart with Windows: a `Run` value pointing at this exe (HKCU, so no
+/// admin rights). Idempotent — safe to call on every launch to re-point a
+/// moved build at its new path.
+pub fn set_autostart(on: bool) {
+    use windows_sys::Win32::System::Registry::{
+        HKEY_CURRENT_USER, KEY_SET_VALUE, RegCloseKey, RegDeleteValueW, RegOpenKeyExW,
+        RegSetValueExW, REG_SZ,
+    };
+    let path = widestr("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
+    let name = widestr(APP_NAME);
+    unsafe {
+        let mut h = std::ptr::null_mut();
+        if RegOpenKeyExW(HKEY_CURRENT_USER, path.as_ptr(), 0, KEY_SET_VALUE, &mut h) != 0 {
+            return;
+        }
+        if on {
+            if let Ok(exe) = std::env::current_exe() {
+                let cmd = widestr(&format!("\"{}\"", exe.display()));
+                RegSetValueExW(
+                    h,
+                    name.as_ptr(),
+                    0,
+                    REG_SZ,
+                    cmd.as_ptr() as *const u8,
+                    (cmd.len() * 2) as u32,
+                );
+            }
+        } else {
+            RegDeleteValueW(h, name.as_ptr());
+        }
+        RegCloseKey(h);
+    }
+}
+
 fn widestr(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }

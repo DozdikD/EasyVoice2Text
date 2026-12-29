@@ -36,6 +36,8 @@ pub struct Settings {
     pub theme: Option<bool>,
     /// Show the gestures hint tooltip at launch.
     pub hint_enabled: bool,
+    /// Launch with Windows (HKCU Run value).
+    pub autostart: bool,
 }
 
 impl Default for Settings {
@@ -55,6 +57,7 @@ impl Default for Settings {
             log_visible: false,
             theme: None,
             hint_enabled: true,
+            autostart: false,
         }
     }
 }
@@ -135,6 +138,7 @@ impl Settings {
                     }
                 }
                 "hint_enabled" => s.hint_enabled = v == "true" || v == "1",
+                "autostart" => s.autostart = v == "true" || v == "1",
                 _ => {}
             }
         }
@@ -155,7 +159,7 @@ impl Settings {
             let _ = std::fs::create_dir_all(dir);
         }
         let body = format!(
-            "hotkey={}\nptt={}\nautostop={}\nsounds={}\ngrace_ms={}\ncustom_grace_ms={}\nlang={}\nmic={}\noverlay_x={}\noverlay_y={}\noverlay_visible={}\nlog_visible={}\ntheme={}\nhint_enabled={}\n",
+            "hotkey={}\nptt={}\nautostop={}\nsounds={}\ngrace_ms={}\ncustom_grace_ms={}\nlang={}\nmic={}\noverlay_x={}\noverlay_y={}\noverlay_visible={}\nlog_visible={}\ntheme={}\nhint_enabled={}\nautostart={}\n",
             self.hotkey,
             self.ptt,
             self.autostop,
@@ -174,6 +178,7 @@ impl Settings {
                 Some(false) => "dark",
             },
             self.hint_enabled,
+            self.autostart,
         );
         if let Err(e) = std::fs::write(&p, body) {
             eprintln!("settings save failed: {e}");

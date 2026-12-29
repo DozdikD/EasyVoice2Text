@@ -2,6 +2,13 @@
 
 All notable changes to this project, tagged in git (`vX.Y.Z`).
 
+## [1.0.3] - 2026-12-30
+
+- Single instance: a second launch exits quietly (named mutex guard).
+- `.gitattributes`: normalize line endings (`* text=auto`).
+- New menu switch «Start with Windows»: HKCU Run value, applied immediately
+  and re-pointed at the current exe on every launch.
+
 ## [1.0.2] - 2026-12-30
 
 - Settings: the custom-grace segment index is derived from the preset list

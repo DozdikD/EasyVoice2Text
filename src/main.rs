@@ -35,6 +35,10 @@ use ui::shared::widget_options;
 use win32::{set_dpi_awareness, style_widget_window};
 
 fn main() {
+    // A second launch finds the instance mutex held and exits quietly.
+    if !win32::first_instance() {
+        return;
+    }
     set_dpi_awareness();
 
     // Present through a DirectComposition visual instead of a raw HWND
@@ -50,6 +54,9 @@ fn main() {
     }
 
     let settings = Settings::load();
+    // Re-point the autostart Run value at this exe (a moved build would
+    // otherwise keep launching from its old path).
+    win32::set_autostart(settings.autostart);
     let host = cpal::default_host();
     let (audio_tx, audio_rx) = mpsc::channel::<Vec<f32>>();
     let (hotkey_tx, hotkey_rx) = mpsc::channel::<(GlobalHotKeyEvent, bool)>();
