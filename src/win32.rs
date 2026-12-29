@@ -33,8 +33,11 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 use crate::app::{app, Mode};
 
+/// Program name shown in UI headers.
+pub const APP_NAME: &str = "EasyVoice2Text";
+
 /// Window titles of the viewports (shared with the window lookups).
-pub const WIDGET_TITLE: &str = "EasyVoice2Text";
+pub const WIDGET_TITLE: &str = APP_NAME;
 pub const MENU_TITLE: &str = "EasyVoice2Text — настройки";
 pub const BUBBLE_TITLE: &str = "EasyVoice2Text — текст";
 pub const LOG_TITLE: &str = "EasyVoice2Text — отладка";

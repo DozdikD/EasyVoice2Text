@@ -27,7 +27,6 @@ pub fn set_menu_visible(ctx: &Context, on: bool) {
 const MENU_WIDTH: f32 = 330.0;
 
 pub fn draw_menu(a: &mut App, ctx: &Context) {
-    let u = crate::i18n::ui(&a.settings.lang);
     // Anchor the menu right next to the widget window, kept inside the
     // virtual screen: flip to the widget's left when the right side is
     // tight, and clamp Y for the (up to 1000 pt tall) menu.
@@ -148,7 +147,7 @@ pub fn draw_menu(a: &mut App, ctx: &Context) {
                     )),
             )
             .show(ui, |ui| {
-                if glass_header(ui, ctx, u.settings) {
+                if glass_header(ui, ctx, crate::win32::APP_NAME) {
                     close = true;
                 }
                 ui.add_space(6.0);

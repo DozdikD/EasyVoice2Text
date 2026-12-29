@@ -6,7 +6,6 @@
 /// All user-visible strings of one interface language.
 pub struct Ui {
     // --- settings menu ---
-    pub settings: &'static str,
     pub sec_recording: &'static str,
     pub change_hotkey: &'static str,
     pub ptt_label: &'static str,
@@ -73,7 +72,6 @@ pub struct Ui {
 }
 
 pub const RU: Ui = Ui {
-    settings: "Настройки",
     sec_recording: "Запись",
     change_hotkey: "Сменить хоткей…  (сейчас {})",
     ptt_label: "Push-to-talk (писать, пока держишь)",
@@ -137,7 +135,6 @@ pub const RU: Ui = Ui {
 };
 
 pub const EN: Ui = Ui {
-    settings: "Settings",
     sec_recording: "Recording",
     change_hotkey: "Change hotkey…  (now {})",
     ptt_label: "Push-to-talk (record while held)",
