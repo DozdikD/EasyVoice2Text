@@ -2,6 +2,11 @@
 
 All notable changes to this project, tagged in git (`vX.Y.Z`).
 
+## [0.1.1] - 2026-12-30
+
+- Menu header shows the program name and version («EasyVoice2Text By Dozdik
+  v0.1.1»); the version comes from `CARGO_PKG_VERSION`.
+
 ## [0.1.0] - 2026-12-30
 
 Initial release.

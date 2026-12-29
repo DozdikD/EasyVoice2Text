@@ -147,7 +147,15 @@ pub fn draw_menu(a: &mut App, ctx: &Context) {
                     )),
             )
             .show(ui, |ui| {
-                if glass_header(ui, ctx, crate::win32::APP_HEADER) {
+                if glass_header(
+                    ui,
+                    ctx,
+                    &format!(
+                        "{} v{}",
+                        crate::win32::APP_HEADER,
+                        env!("CARGO_PKG_VERSION")
+                    ),
+                ) {
                     close = true;
                 }
                 ui.add_space(6.0);
