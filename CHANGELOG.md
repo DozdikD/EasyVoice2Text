@@ -2,6 +2,15 @@
 
 All notable changes to this project, tagged in git (`vX.Y.Z`).
 
+## [1.2.2] - 2026-12-30
+
+- A left click on the widget while the settings menu is open now only
+  dismisses the menu; it no longer also toggles a recording (the press
+  that closes the menu "absorbs" the matching release-click).
+- `asr::all_lang_codes` takes the pack scan before the language-cache
+  lock, so the two cache mutexes are never held at once (the lock order
+  matched `refresh_packs` by construction instead of by thread affinity).
+
 ## [1.2.1] - 2026-12-30
 
 - `--selftest` now bypasses the single-instance mutex: it used to exit

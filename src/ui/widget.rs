@@ -455,6 +455,7 @@ pub fn draw_widget(a: &mut App, ctx: &Context, ui: &mut egui::Ui) {
         // previous one must not swallow this click (right-click menu).
         if a.drag_prev.is_none() {
             a.drag_moved = false;
+            a.menu_absorb = false;
         }
         // Only the primary button drags the window (and closes the menu);
         // a right-click StartDrag would swallow `secondary_clicked`.
@@ -464,6 +465,9 @@ pub fn draw_widget(a: &mut App, ctx: &Context, ui: &mut egui::Ui) {
         if primary {
             if a.menu_open {
                 a.menu_open = false;
+                // This press dismisses the menu; the matching release-click
+                // must not also toggle a recording (menu_absorb below).
+                a.menu_absorb = true;
             }
             ctx.send_viewport_cmd(ViewportCommand::StartDrag);
             // OS drag moves the window under a stationary pointer, so egui's
@@ -496,7 +500,7 @@ pub fn draw_widget(a: &mut App, ctx: &Context, ui: &mut egui::Ui) {
         // Persist wherever the user dropped the widget.
         persist_widget_pos(ctx, a);
     }
-    if response.clicked() && !a.drag_moved {
+    if response.clicked() && !a.drag_moved && !std::mem::take(&mut a.menu_absorb) {
         toggle_recording();
     }
     // Like the left click: a drag that moved the window must not count as

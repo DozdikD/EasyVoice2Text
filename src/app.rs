@@ -166,6 +166,10 @@ pub struct App {
     /// inside the widget, so movement is detected through this instead of
     /// egui's drag events. None while no button is held.
     pub drag_prev: Option<egui::Pos2>,
+    /// Set when a widget press dismissed the open settings menu: the
+    /// matching release-click only closes the menu and must not also
+    /// toggle a recording. Cleared at the start of every fresh gesture.
+    pub menu_absorb: bool,
     // Menu / first-frame state.
     pub menu_open: bool,
     /// Open-animation clock for the settings menu (None = settled).
@@ -347,6 +351,7 @@ impl App {
             pulse: 0,
             drag_moved: false,
             drag_prev: None,
+            menu_absorb: false,
             menu_open: false,
             menu_at: None,
             menu_base: None,

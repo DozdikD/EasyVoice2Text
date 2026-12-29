@@ -97,13 +97,16 @@ pub fn pack_for(code: &str) -> Option<PathBuf> {
 }
 
 /// Every language code across all packs, deduplicated (the first pack's
-/// languages come first), in menu order. Cached like `packs()`.
+/// languages come first), in menu order. Cached like `packs()`. The pack
+/// scan is taken BEFORE the cache lock so no two cache mutexes are ever
+/// held at the same time (refresh_packs drops them in the opposite order).
 pub fn all_lang_codes() -> Vec<String> {
+    let ps = packs();
     let mut g = LANG_CACHE.lock().unwrap();
     if g.is_none() {
         let mut out: Vec<String> = Vec::new();
-        for p in packs() {
-            for c in pack_langs(&p) {
+        for p in &ps {
+            for c in pack_langs(p) {
                 if !out.contains(&c) {
                     out.push(c);
                 }
