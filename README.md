@@ -1,5 +1,7 @@
 <div align="center">
 
+**Русский** · [English](README.en.md)
+
 # 🎙️ EasyVoice2Text
 
 **Голосовая диктовка для Windows и OpenCode TUI**
