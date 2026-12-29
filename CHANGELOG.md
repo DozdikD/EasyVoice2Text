@@ -2,11 +2,6 @@
 
 All notable changes to this project, tagged in git (`vX.Y.Z`).
 
-## [1.1.2] - 2026-12-30
-
-- First launch (no settings file) defaults to English; the system-locale
-  probe from 1.1.0 is removed.
-
 ## [1.1.1] - 2026-12-30
 
 - The decode-language combo always shows English language names.

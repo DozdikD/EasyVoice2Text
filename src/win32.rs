@@ -79,6 +79,24 @@ pub fn first_instance() -> bool {
     }
 }
 
+/// System UI language as a decode code: "ru" for Russian locales, "en" for
+/// everything else (the two interface languages the app has).
+pub fn system_lang() -> &'static str {
+    use windows_sys::Win32::Globalization::GetUserDefaultLocaleName;
+    // LOCALE_NAME_MAX_LENGTH (85) from winnls.h.
+    let mut buf = [0u16; 85];
+    let n = unsafe { GetUserDefaultLocaleName(buf.as_mut_ptr(), 85) };
+    if n <= 0 {
+        return "en";
+    }
+    let s = String::from_utf16_lossy(&buf[..n as usize]);
+    if s.to_lowercase().starts_with("ru") {
+        "ru"
+    } else {
+        "en"
+    }
+}
+
 /// Autostart with Windows: a `Run` value pointing at this exe (HKCU, so no
 /// admin rights). Idempotent — safe to call on every launch to re-point a
 /// moved build at its new path.
