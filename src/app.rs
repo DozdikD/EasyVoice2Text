@@ -354,6 +354,10 @@ pub fn app() -> &'static mut App {
 
 /// Append a line to the log history (rendered by the console viewport).
 pub fn log_line(s: &str) {
+    // Stamp the event time on the CALLING thread (the UI thread and the
+    // hook thread both log): "[HH:MM:SS] text", which the console paints
+    // with a tinted timestamp prefix.
+    let s = format!("[{}] {}", crate::win32::now_hms(), s);
     // Route through the channel once installed: log_line is also called
     // from the hook thread (tray events, icon errors), and log_hist has a
     // single owner — the UI thread, which folds `log_rx` in logic().

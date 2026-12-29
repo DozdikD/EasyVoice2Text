@@ -43,6 +43,17 @@ pub const MENU_TITLE: &str = "EasyVoice2Text — настройки";
 pub const BUBBLE_TITLE: &str = "EasyVoice2Text — текст";
 pub const LOG_TITLE: &str = "EasyVoice2Text — отладка";
 
+/// Local wall-clock time as `HH:MM:SS` (console log timestamps).
+pub fn now_hms() -> String {
+    use windows_sys::Win32::Foundation::SYSTEMTIME;
+    use windows_sys::Win32::System::SystemInformation::GetLocalTime;
+    unsafe {
+        let mut t: SYSTEMTIME = std::mem::zeroed();
+        GetLocalTime(&mut t);
+        format!("{:02}:{:02}:{:02}", t.wHour, t.wMinute, t.wSecond)
+    }
+}
+
 /// Per-monitor DPI awareness so egui/winit get physical-pixel geometry.
 pub fn set_dpi_awareness() {
     unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
