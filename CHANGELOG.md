@@ -2,6 +2,22 @@
 
 All notable changes to this project, tagged in git (`vX.Y.Z`).
 
+## [1.0.0] - 2026-12-30
+
+First stable release. Everything since 0.1.0, condensed:
+
+- Renamed to **EasyVoice2Text**: crate, exe, window/tray titles, settings
+  folder `%APPDATA%\EasyVoice2Text` with a one-shot migration from `voice2text`.
+- Tray contract: collapse to the tray closes the settings menu fully; restoring
+  from the tray brings back the widget only (right-click reopens the menu).
+- Review fixes: 2 bugs + 8 risks resolved (orphaned-menu guard, style-cache
+  reset on menu close, watcher-thread sync, and others).
+- Menu header: «EasyVoice2Text By Dozdik vX.Y.Z»; version footer in the menu.
+- Versioning process: bump `Cargo.toml` → CHANGELOG entry → commit →
+  `git tag vX.Y.Z` → push branch + tag.
+- Plus everything from 0.1.x: dictation (hotkey → mic → tinyasr → Ctrl+V),
+  glass widget, settings menu, tray, debug console, RU/EN, per-monitor DPI.
+
 ## [0.1.1] - 2026-12-30
 
 - Menu header shows the program name and version («EasyVoice2Text By Dozdik
