@@ -2,6 +2,11 @@
 
 All notable changes to this project, tagged in git (`vX.Y.Z`).
 
+## [1.1.3] - 2026-12-30
+
+- Restored the 1.1.0 behaviour: a first launch without a settings file
+  follows the Windows UI language (the 1.1.2 English-only default reverted).
+
 ## [1.1.1] - 2026-12-30
 
 - The decode-language combo always shows English language names.
