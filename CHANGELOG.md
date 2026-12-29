@@ -2,6 +2,15 @@
 
 All notable changes to this project, tagged in git (`vX.Y.Z`).
 
+## [1.1.6] - 2026-12-30
+
+- Auto-stop now keys off `ptt_rec` (this recording is a held PTT) instead of
+  the PTT checkbox: a widget click under the PTT setting is a toggle and
+  keeps the grace/auto-stop working, while a real hold is still ended by its
+  release alone. Fixes auto-stop being dead for click-recordings when
+  push-to-talk was on (a 1.1.5 regression, and a long-standing one for
+  silent recordings).
+
 ## [1.1.5] - 2026-12-30
 
 - Push-to-talk + auto-stop: an end-of-utterance signal no longer auto-stops

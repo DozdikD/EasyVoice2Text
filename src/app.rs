@@ -515,9 +515,10 @@ pub fn start_recording() {
     // Silence guard tied to the user's grace choice: no speech at all means
     // tinyasr emits no Eou, so the session would run to the hard cap. The
     // same grace is used everywhere: session start, word activity and
-    // post-phrase Eou. PTT never needs the guard: the release ends the
-    // session.
-    a.eou_deadline = if a.settings.autostop && !a.settings.ptt {
+    // post-phrase Eou. A PTT HOLD never needs the guard: the release ends
+    // the session (`ptt_rec` marks exactly that recording — a widget click
+    // under the PTT setting is still a toggle and keeps the guard).
+    a.eou_deadline = if a.settings.autostop && !a.ptt_rec {
         Some(Instant::now() + Duration::from_millis(a.settings.grace_ms))
     } else {
         None
@@ -824,9 +825,12 @@ impl eframe::App for VoiceApp {
                     match ev.state {
                         HotKeyState::Pressed => {
                             if self.app.mode() != Mode::Recording {
-                                start_recording();
+                                // Set BEFORE start_recording: the grace
+                                // guards read ptt_rec to skip the auto-stop
+                                // deadline for this hold.
                                 self.app.ptt_rec = true;
                                 self.app.toggle_hold = false;
+                                start_recording();
                             }
                         }
                         HotKeyState::Released => {
@@ -907,7 +911,7 @@ impl eframe::App for VoiceApp {
             // this leaves plenty of room for inter-word pauses.
             if self.app.level > 0.12 {
                 self.app.eou_deadline = None;
-            } else if self.app.eou_deadline.is_none() && !self.app.settings.ptt {
+            } else if self.app.eou_deadline.is_none() && !self.app.ptt_rec {
                 self.app.eou_deadline = Some(
                     Instant::now() + Duration::from_millis(self.app.settings.grace_ms),
                 );
@@ -953,13 +957,14 @@ impl eframe::App for VoiceApp {
                             .to_string();
                             self.app.live_text = text.clone();
                         }
-                        // Same `!ptt` guard as the start/timer gates: with
-                        // push-to-talk the release ends the session, so an
-                        // end-of-utterance must not auto-stop a still-held
-                        // recording.
+                        // Same `ptt_rec` guard as the start/timer gates: a
+                        // PTT HOLD is ended by its release, so an
+                        // end-of-utterance must not auto-stop it; a toggle
+                        // recording (widget click, even with the PTT setting
+                        // on) keeps the auto-stop.
                         Event::Eou { p, .. }
                             if p > 0.5 && self.app.settings.autostop
-                                && !self.app.settings.ptt =>
+                                && !self.app.ptt_rec =>
                         {
                             self.app.eou_deadline = Some(
                                 Instant::now()
