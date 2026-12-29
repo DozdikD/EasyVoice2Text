@@ -385,7 +385,7 @@ fn menu_body(a: &mut App, ui: &mut egui::Ui, ctx: &Context, close: &mut bool) {
     // Language names are always shown in English (the codes themselves are
     // universal; a second naming would only add noise).
     let lang_name = |c: &str| {
-        let n = crate::i18n::lang_name(c, false);
+        let n = crate::i18n::lang_name(c);
         if n.is_empty() {
             c.to_string()
         } else {
