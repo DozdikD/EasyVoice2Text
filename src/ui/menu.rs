@@ -498,8 +498,8 @@ fn menu_body(a: &mut App, ui: &mut egui::Ui, ctx: &Context, close: &mut bool) {
         if hide {
             // The root hides this very frame and eframe runs no further
             // pass: close the menu window here, or it stays orphaned.
-            // (Restoring needs no mirror command: draw_menu re-shows the
-            // viewport through its builder whenever menu_open is set.)
+            // Restoring from the tray brings the widget back without the
+            // menu: right-click opens it again.
             set_menu_visible(ctx, false);
         }
         // Restoring plays the spawn animation like the tray toggle does;

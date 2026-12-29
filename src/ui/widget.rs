@@ -230,10 +230,10 @@ pub fn draw_widget(a: &mut App, ctx: &Context, ui: &mut egui::Ui) {
                     a.collapse_at = None;
                     a.collapse_base = None;
                     set_widget_visible(ctx, false);
-                    // Tray-collapse with the menu open: hiding the root
-                    // stops eframe's passes, so close the menu window too.
-                    // menu_open stays set — the normal draw path re-shows
-                    // the viewport when the widget returns.
+                    // Tray-collapse: hiding the root stops eframe's passes,
+                    // so close the menu window here or it stays orphaned.
+                    // (The collapse paths reset menu_open up front, so the
+                    // menu never comes back with the widget.)
                     crate::ui::menu::set_menu_visible(ctx, false);
                     (0.0, 0.0)
                 } else {

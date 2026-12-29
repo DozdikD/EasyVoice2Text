@@ -661,15 +661,17 @@ impl eframe::App for VoiceApp {
                 // animation) and the window hides on the last frame.
                 self.app.collapse_at = Some(Instant::now());
                 self.app.collapse_base = None;
+                // The menu closes fully with the widget: restoring from the
+                // tray must not bring an open menu back.
+                self.app.menu_open = false;
+                self.app.menu_at = None;
+                self.app.menu_base = None;
             }
             // Apply right here: a hidden root window may render no frames,
             // so the ui()-side visibility sync would never run.
             self.app.vis_synced = Some(want);
             if want {
                 ui::shared::set_widget_visible(ctx, want);
-                // A tray-collapse hid the menu window while menu_open stayed
-                // set: re-show it now that the root renders frames again.
-                ui::menu::set_menu_visible(ctx, self.app.menu_open);
             }
             ui::shared::set_log_visible(ctx, self.app.settings.overlay_visible);
             ui::shared::set_hint_visible(ctx, want);
@@ -721,9 +723,6 @@ impl eframe::App for VoiceApp {
                 self.app.collapse_at = None;
                 self.app.collapse_base = None;
                 ui::shared::set_widget_visible(ctx, want);
-                // Mirror of the collapse-hide: a menu open across the
-                // collapse comes back with the widget.
-                ui::menu::set_menu_visible(ctx, self.app.menu_open);
                 // Shown only because dictation started while collapsed to the
                 // tray: play the spawn animation instead of popping in.
                 if !self.app.settings.overlay_visible {
@@ -734,6 +733,11 @@ impl eframe::App for VoiceApp {
                 // Mirror of the spawn, faster: fold away, then hide.
                 self.app.collapse_at = Some(Instant::now());
                 self.app.collapse_base = None;
+                // Same contract as the tray toggle: the menu closes fully
+                // with the widget.
+                self.app.menu_open = false;
+                self.app.menu_at = None;
+                self.app.menu_base = None;
             }
             // The console follows the hide/show setting, not the recording
             // exception: collapsing to the tray hides it, restoring brings
