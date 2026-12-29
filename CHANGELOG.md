@@ -2,6 +2,13 @@
 
 All notable changes to this project, tagged in git (`vX.Y.Z`).
 
+## [1.0.1] - 2026-12-30
+
+- Console log lines now carry a `[HH:MM:SS]` timestamp (the console promised
+  tinted timestamps but nothing generated them).
+- Removed the redundant version footer from the settings menu; the version
+  lives in the header only.
+
 ## [1.0.0] - 2026-12-30
 
 First stable release. Everything since 0.1.0, condensed:
