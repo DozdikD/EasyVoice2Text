@@ -1,6 +1,6 @@
 <div align="center">
 
-**Русский** · [English](./README.en.md)
+**Русский** · [English](https://github.com/DozdikD/EasyVoice2Text/blob/main/README.en.md)
 
 # 🎙️ EasyVoice2Text
 
