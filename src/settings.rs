@@ -1,0 +1,157 @@
+//! Persisted settings (%APPDATA%\voice2text\settings.ini, plain key=value).
+
+use std::path::PathBuf;
+
+use global_hotkey::hotkey::{Code, HotKey, Modifiers};
+
+/// Grace period after an end-of-turn signal before we stop on our own.
+pub const GRACE_DEFAULT_MS: u64 = 7000;
+pub const GRACE_CHOICES_MS: [u64; 3] = [5000, 7000, 10000];
+/// Starting value of the user-defined "custom" pause (seconds control).
+pub const CUSTOM_GRACE_DEFAULT_MS: u64 = 15000;
+/// Bounds of the custom pause, in whole seconds.
+pub const CUSTOM_GRACE_SECS: std::ops::RangeInclusive<u64> = 1..=60;
+
+#[derive(Clone)]
+pub struct Settings {
+    pub hotkey: HotKey,
+    /// Push-to-talk: record while the hotkey is held, stop on release.
+    pub ptt: bool,
+    pub autostop: bool,
+    /// Record start/stop sounds (synthesized blips).
+    pub sounds: bool,
+    pub grace_ms: u64,
+    /// User-defined pause for the "custom" segment (whole seconds * 1000).
+    pub custom_grace_ms: u64,
+    /// Decode language: a code of the model's languages (en / ru / uk).
+    pub lang: String,
+    /// Microphone device name (None = system default).
+    pub mic: Option<String>,
+    /// Widget window position in screen points (None = center on screen).
+    pub overlay_x: Option<i32>,
+    pub overlay_y: Option<i32>,
+    pub overlay_visible: bool,
+    pub log_visible: bool,
+    /// Theme override: None = follow the Windows theme, Some(light).
+    pub theme: Option<bool>,
+    /// Show the gestures hint tooltip at launch.
+    pub hint_enabled: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            hotkey: HotKey::new(Some(Modifiers::SHIFT), Code::KeyZ),
+            ptt: false,
+            autostop: true,
+            sounds: true,
+            grace_ms: GRACE_DEFAULT_MS,
+            custom_grace_ms: CUSTOM_GRACE_DEFAULT_MS,
+            lang: "ru".to_string(),
+            mic: None,
+            overlay_x: None,
+            overlay_y: None,
+            overlay_visible: true,
+            log_visible: false,
+            theme: None,
+            hint_enabled: true,
+        }
+    }
+}
+
+impl Settings {
+    fn path() -> Option<PathBuf> {
+        std::env::var_os("APPDATA")
+            .map(|app| PathBuf::from(app).join("voice2text").join("settings.ini"))
+    }
+
+    pub fn load() -> Settings {
+        let mut s = Settings::default();
+        let Some(p) = Settings::path() else {
+            return s;
+        };
+        let Ok(txt) = std::fs::read_to_string(&p) else {
+            return s;
+        };
+        // A BOM (editor-saved ini) would glue onto the first key and
+        // silently kill the hotkey line: strip it once.
+        let txt = txt.trim_start_matches('\u{feff}');
+        for line in txt.lines() {
+            let Some((k, v)) = line.split_once('=') else {
+                continue;
+            };
+            let (k, v) = (k.trim(), v.trim());
+            match k {
+                "hotkey" => {
+                    if let Ok(hk) = v.parse::<HotKey>() {
+                        s.hotkey = hk;
+                    }
+                }
+                "ptt" => s.ptt = v == "true" || v == "1",
+                "autostop" => s.autostop = v == "true" || v == "1",
+                "sounds" => s.sounds = v == "true" || v == "1",
+                "grace_ms" => {
+                    if let Ok(ms) = v.parse::<u64>() {
+                        s.grace_ms = ms;
+                    }
+                }
+                "custom_grace_ms" => {
+                    if let Ok(ms) = v.parse::<u64>() {
+                        s.custom_grace_ms = ms;
+                    }
+                }
+                "lang" if !v.is_empty() => s.lang = v.to_string(),
+                "mic" => s.mic = if v.is_empty() { None } else { Some(v.to_string()) },
+                "overlay_x" => s.overlay_x = v.parse().ok(),
+                "overlay_y" => s.overlay_y = v.parse().ok(),
+                "overlay_visible" => s.overlay_visible = v == "true" || v == "1",
+                "log_visible" => s.log_visible = v == "true" || v == "1",
+                "theme" => {
+                    s.theme = match v {
+                        "light" => Some(true),
+                        "dark" => Some(false),
+                        _ => None,
+                    }
+                }
+                "hint_enabled" => s.hint_enabled = v == "true" || v == "1",
+                _ => {}
+            }
+        }
+        s
+    }
+
+    pub fn save(&self) {
+        let t = std::time::Instant::now();
+        let Some(p) = Settings::path() else {
+            return;
+        };
+        if let Some(dir) = p.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let body = format!(
+            "hotkey={}\nptt={}\nautostop={}\nsounds={}\ngrace_ms={}\ncustom_grace_ms={}\nlang={}\nmic={}\noverlay_x={}\noverlay_y={}\noverlay_visible={}\nlog_visible={}\ntheme={}\nhint_enabled={}\n",
+            self.hotkey,
+            self.ptt,
+            self.autostop,
+            self.sounds,
+            self.grace_ms,
+            self.custom_grace_ms,
+            self.lang,
+            self.mic.as_deref().unwrap_or(""),
+            self.overlay_x.map(|x| x.to_string()).unwrap_or_default(),
+            self.overlay_y.map(|y| y.to_string()).unwrap_or_default(),
+            self.overlay_visible,
+            self.log_visible,
+            match self.theme {
+                None => "auto",
+                Some(true) => "light",
+                Some(false) => "dark",
+            },
+            self.hint_enabled,
+        );
+        if let Err(e) = std::fs::write(&p, body) {
+            eprintln!("settings save failed: {e}");
+        }
+        eprintln!("settings save: {:?}", t.elapsed());
+    }
+}

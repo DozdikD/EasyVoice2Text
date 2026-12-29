@@ -1,0 +1,1011 @@
+//! Application state and the eframe app: hotkeys, audio, ASR, auto-stop,
+//! recording lifecycle and hotkey capture.
+
+use std::cell::Cell;
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+use arboard::Clipboard;
+use eframe::egui::{self, Context, ViewportCommand};
+use global_hotkey::hotkey::{HotKey, Modifiers};
+use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
+use tinyasr::{Event, Models, Session, Word};
+use windows_sys::Win32::Foundation::HWND;
+use windows_sys::Win32::UI::WindowsAndMessaging::{SendMessageW, ICON_BIG, ICON_SMALL, WM_SETICON};
+
+use crate::asr::words_to_text;
+use crate::settings::{Settings, GRACE_CHOICES_MS};
+use crate::theme;
+use crate::ui;
+use crate::win32::*;
+
+/// Upper bound on a single recording.
+const MAX_RECORD_SECS: f64 = 90.0;
+/// Fixed hotkey that toggles the debug log window.
+const LOG_HOTKEY_STR: &str = "ctrl+shift+KeyD";
+/// Repaint interval for the recording pulse, ms.
+const PULSE_MS: u64 = 66;
+/// Log history cap in lines (older lines are trimmed).
+const LOG_MAX_LINES: usize = 4000;
+/// Log-line sender installed by App::new: log_line routes through it so
+/// hook-thread lines never race the UI thread's log_hist.
+static LOG_TX: std::sync::Mutex<Option<mpsc::Sender<String>>> = std::sync::Mutex::new(None);
+/// Mirror of settings.ptt for the watcher thread: the hotkey channel
+/// carries a snapshot taken AT EVENT TIME, so toggling PTT in the menu
+/// between press and release cannot mismatch the events.
+pub static PTT: AtomicBool = AtomicBool::new(false);
+/// How long the captured hotkey combo stays visible on the widget, ms.
+const PREVIEW_MS: u64 = 1500;
+
+/// UI mode of the widget.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Mode {
+    Idle,
+    Recording,
+    /// Waiting for the user to press a new hotkey combination.
+    Capture,
+}
+
+impl Mode {
+    const fn as_u8(self) -> u8 {
+        match self {
+            Mode::Idle => 0,
+            Mode::Recording => 1,
+            Mode::Capture => 2,
+        }
+    }
+    const fn from_u8(v: u8) -> Mode {
+        match v {
+            1 => Mode::Recording,
+            2 => Mode::Capture,
+            _ => Mode::Idle,
+        }
+    }
+}
+
+pub struct App {
+    pub settings: Settings,
+    /// Mode as a raw discriminant: the hook thread reads it cross-thread,
+    /// so it must be an atomic (a plain enum field would be a data race).
+    pub mode: AtomicU8,
+    /// Captured hotkey combo shown on the widget (cleared on next capture).
+    pub capture_preview: String,
+    /// Deadline while the capture preview stays visible after a successful
+    /// capture (the mode flips to Idle immediately, the text must survive).
+    pub preview_until: Option<Instant>,
+    pub manager: GlobalHotKeyManager,
+    pub rec_hotkey: HotKey,
+    pub log_hotkey: HotKey,
+    /// Cached HWND of the widget window (for the window icon).
+    widget_hwnd: usize,
+    win_icon_set: bool,
+    /// Log lines rendered by the glass console window (owned by the UI
+    /// thread; hook-thread lines arrive through `log_rx`).
+    pub log_hist: Vec<String>,
+    /// Log lines sent from other threads (tray clicks, icon errors).
+    pub log_rx: mpsc::Receiver<String>,
+    /// True while the current recording was started by a push-to-talk press:
+    /// release finishes it even if the PTT checkbox was toggled off mid-hold.
+    pub ptt_rec: bool,
+    /// Capture keys forwarded from the hook thread (vk code + modifiers
+    /// read on the hook thread at the moment of the event).
+    pub key_rx: mpsc::Receiver<(u32, Modifiers)>,
+    // Recording pipeline. The session borrows `models` inside this same App;
+    // sound because App is boxed once and only ever accessed via the raw
+    // pointer (never moved afterwards), and `app()` hands out &'static mut.
+    session: Option<Session<'static>>,
+    buf: Vec<f32>,
+    acc: Vec<Word>,
+    eou_deadline: Option<Instant>,
+    started_at: Option<Instant>,
+    pub target_hwnd: AtomicUsize,
+    pub level: f32,
+    /// Smoothed mic level (per-frame lerp) for organic ring width and disc
+    /// breathing instead of per-frame jitter.
+    pub lvl_smooth: f32,
+    /// Recording-ring fade in/out (0..1) so the ring never pops.
+    pub rec_fade: f32,
+    /// Sonar ripple phase, advanced per second scaled by the mic level.
+    pub ripple_ph: f32,
+    /// Last frame timestamp for the ripple-phase delta.
+    pub frame_at: Instant,
+    /// Spawn-animation start (scale + fade in); None once settled.
+    pub spawn_at: Option<Instant>,
+    /// Widget window top-left captured when the spawn animation started;
+    /// the window slides up from here to its final spot.
+    pub spawn_base: Option<egui::Pos2>,
+    /// Frames to skip before capturing spawn_base (lets the placement
+    /// viewport command land so the slide starts from the resting spot).
+    pub spawn_arm: u32,
+    /// Collapse-to-tray animation start (mirror of the spawn, faster);
+    /// None once the window is hidden.
+    pub collapse_at: Option<Instant>,
+    /// Widget window top-left captured when the collapse started; the
+    /// window slides back down from here before hiding.
+    pub collapse_base: Option<egui::Pos2>,
+    /// Gesture hint timer (tooltip dismissed after 5 s or first click).
+    pub hint_at: Option<Instant>,
+    /// Hint already dismissed this run (shown at every launch).
+    pub hint_done: bool,
+    /// Animated position of the gestures-hint switch knob (0..1).
+    pub sw_anim: f32,
+    /// Animated knob positions of the recording switches (0..1).
+    pub ptt_anim: f32,
+    pub autostop_anim: f32,
+    pub sounds_anim: f32,
+    /// Animated segment indices of the segmented controls (pause, lang, theme).
+    pub seg_grace_anim: f32,
+    pub seg_lang_anim: f32,
+    pub seg_theme_anim: f32,
+    /// Startup welcome toast clock: set at launch (when the widget is
+    /// visible); None once shown/expired or cancelled by recording.
+    pub welcome_at: Option<Instant>,
+    /// True while the welcome toast should be drawn (set per frame).
+    pub welcome_now: bool,
+    /// Last measured content height of the welcome toast (for its
+    /// vertical centering; one-frame lag is invisible on a static line).
+    pub welcome_h: f32,
+    /// Welcome toast entrance animation progress (0..1, smoothstepped).
+    pub welcome_p: f32,
+    /// Instant the entrance animation started (first frame the toast shows).
+    pub welcome_anim_t: Option<Instant>,
+    /// Typewriter progress of the welcome text (0..1); runs after the
+    /// entrance settles and types the greeting out char by char.
+    pub welcome_tp: f32,
+    /// System user name for the welcome message.
+    pub user_name: String,
+    pub pulse: u32,
+    // Drag state for the widget (egui drives the native window move).
+    pub drag_moved: bool,
+    /// Window rect at the last held frame: OS drag keeps the pointer still
+    /// inside the widget, so movement is detected through this instead of
+    /// egui's drag events. None while no button is held.
+    pub drag_prev: Option<egui::Pos2>,
+    // Menu / first-frame state.
+    pub menu_open: bool,
+    /// Open-animation clock for the settings menu (None = settled).
+    pub menu_at: Option<Instant>,
+    /// Menu window anchor captured once per open, for the slide-in.
+    pub menu_base: Option<egui::Pos2>,
+    /// Frames to wait before capturing the menu anchor.
+    pub menu_arm: i32,
+    /// Theme+HWND a glass window was last styled with; avoids the per-frame
+    /// DWM churn that flickered the acrylic backdrop.
+    pub menu_styled: Option<(bool, usize)>,
+    pub log_styled: Option<(bool, usize)>,
+    pub bubble_styled: Option<(bool, usize)>,
+    /// Settings-menu window height in points; re-measured from the content
+    /// every frame so the window always fits everything (see ui::menu).
+    pub menu_h: f32,
+    /// Console window size in points (fixed — the console is not resizable).
+    pub log_w: f32,
+    pub log_h: f32,
+    /// Live transcription shown in the bubble while recording.
+    pub live_text: String,
+    /// Bubble window height in points; re-measured from the content
+    /// every frame (see ui::bubble).
+    pub bubble_h: f32,
+    pub grace_choice: u8,
+    pub positioned: bool,
+    pub vis_synced: Option<bool>,
+    /// Current Windows theme (for adapting egui visuals); polled every 2 s.
+    pub theme_light: bool,
+    pub theme_at: Instant,
+    // Microphone.
+    pub host: cpal::Host,
+    pub stream: Option<cpal::Stream>,
+    /// Recording start/stop blips (None when no output device exists).
+    pub sfx: Option<crate::sfx::Sfx>,
+    pub audio_tx: mpsc::Sender<Vec<f32>>,
+    pub audio_rx: mpsc::Receiver<Vec<f32>>,
+    /// Hotkey events forwarded from the watcher thread, each paired with
+    /// the push-to-talk flag snapshot taken at event time.
+    pub hotkey_rx: mpsc::Receiver<(GlobalHotKeyEvent, bool)>,
+    pub models: Models,
+    pub quitting: bool,
+}
+
+impl App {
+    pub fn mode(&self) -> Mode {
+        Mode::from_u8(self.mode.load(Ordering::Relaxed))
+    }
+    pub fn set_mode(&self, m: Mode) {
+        self.mode.store(m.as_u8(), Ordering::Relaxed);
+    }
+
+    pub fn new(
+        models: Models,
+        settings: Settings,
+        host: cpal::Host,
+        audio_tx: mpsc::Sender<Vec<f32>>,
+        audio_rx: mpsc::Receiver<Vec<f32>>,
+        hotkey_rx: mpsc::Receiver<(GlobalHotKeyEvent, bool)>,
+        key_rx: mpsc::Receiver<(u32, Modifiers)>,
+    ) -> App {
+        // The debug console never reopens on its own at startup: only the
+        // widget shows until the user opens it (menu button / Ctrl+Shift+D),
+        // even if the app was quit with the console open.
+        let mut settings = settings;
+        settings.log_visible = false;
+        // A saved grace outside the preset list means the "custom" segment
+        // was active: keep the value and select it (index 3).
+        let grace_choice = GRACE_CHOICES_MS
+            .iter()
+            .position(|&m| m == settings.grace_ms)
+            .unwrap_or(3) as u8;
+        // A stale/foreign language code would panic every session: fall back
+        // to Russian when the model does not carry the saved one.
+        if !crate::asr::DECODE_LANGS.iter().any(|(c, _)| *c == settings.lang) {
+            settings.lang = "ru".to_string();
+        }
+        // Log plumbing: the UI thread owns log_hist; other threads (tray,
+        // icon errors) send through the channel installed here.
+        let (log_tx, log_rx) = mpsc::channel::<String>();
+        *LOG_TX.lock().unwrap() = Some(log_tx);
+        PTT.store(settings.ptt, Ordering::Relaxed);
+        // Before the host moves into the struct: the sound output needs it.
+        let sfx = crate::sfx::Sfx::new(&host);
+        App {
+            mode: AtomicU8::new(Mode::Idle.as_u8()),
+            capture_preview: String::new(),
+            preview_until: None,
+            manager: GlobalHotKeyManager::new().expect("failed to init hotkey manager"),
+            rec_hotkey: settings.hotkey,
+            log_hotkey: LOG_HOTKEY_STR.parse().expect("bad log hotkey"),
+            widget_hwnd: 0,
+            win_icon_set: false,
+            log_hist: Vec::new(),
+            log_rx,
+            ptt_rec: false,
+            key_rx,
+            session: None,
+            buf: Vec::new(),
+            acc: Vec::new(),
+            eou_deadline: None,
+            started_at: None,
+            target_hwnd: AtomicUsize::new(0),
+            level: 0.0,
+            lvl_smooth: 0.0,
+            rec_fade: 0.0,
+            ripple_ph: 0.0,
+            frame_at: Instant::now(),
+            // The widget fades/scales in on the first frame too.
+            spawn_at: Some(Instant::now()),
+            spawn_base: None,
+            spawn_arm: 2,
+            collapse_at: None,
+            collapse_base: None,
+            hint_at: None,
+            hint_done: false,
+            sw_anim: if settings.hint_enabled { 1.0 } else { 0.0 },
+            ptt_anim: if settings.ptt { 1.0 } else { 0.0 },
+            autostop_anim: if settings.autostop { 1.0 } else { 0.0 },
+            sounds_anim: if settings.sounds { 1.0 } else { 0.0 },
+            seg_grace_anim: grace_choice as f32,
+            seg_lang_anim: crate::asr::DECODE_LANGS
+                .iter()
+                .position(|(c, _)| *c == settings.lang)
+                .unwrap_or(0) as f32,
+            seg_theme_anim: match settings.theme {
+                None => 0.0,
+                Some(true) => 1.0,
+                Some(false) => 2.0,
+            },
+            // Welcome toast only when the widget is actually visible at
+            // startup; recording cancels it (bubble shows live text).
+            welcome_at: if settings.overlay_visible {
+                Some(Instant::now())
+            } else {
+                None
+            },
+            welcome_now: false,
+            welcome_h: 0.0,
+            welcome_p: 0.0,
+            welcome_anim_t: None,
+            welcome_tp: 0.0,
+            user_name: std::env::var("USERNAME").unwrap_or_default(),
+            pulse: 0,
+            drag_moved: false,
+            drag_prev: None,
+            menu_open: false,
+            menu_at: None,
+            menu_base: None,
+            menu_arm: 1,
+            menu_styled: None,
+            log_styled: None,
+            bubble_styled: None,
+            menu_h: 560.0,
+            log_w: 560.0,
+            log_h: 340.0,
+            live_text: String::new(),
+            bubble_h: 48.0,
+            grace_choice,
+            positioned: false,
+            vis_synced: None,
+            theme_light: settings.theme.unwrap_or_else(os_light_theme),
+            theme_at: Instant::now(),
+            host,
+            stream: None,
+            sfx,
+            audio_tx,
+            audio_rx,
+            hotkey_rx,
+            models,
+            quitting: false,
+            settings,
+        }
+    }
+}
+
+thread_local! {
+    pub static APP: Cell<*mut App> = const { Cell::new(std::ptr::null_mut()) };
+}
+
+/// The one and only App instance (single-threaded app; hooks and callbacks
+/// all run on the main thread).
+pub fn app() -> &'static mut App {
+    unsafe { &mut *APP.with(|c| c.get()) }
+}
+
+/// Append a line to the log history (rendered by the console viewport).
+pub fn log_line(s: &str) {
+    // Route through the channel once installed: log_line is also called
+    // from the hook thread (tray events, icon errors), and log_hist has a
+    // single owner — the UI thread, which folds `log_rx` in logic().
+    let tx = LOG_TX.lock().unwrap();
+    if let Some(tx) = tx.as_ref() {
+        let _ = tx.send(s.to_string());
+        return;
+    }
+    drop(tx);
+    push_hist(&mut app().log_hist, s.to_string());
+}
+
+fn push_hist(hist: &mut Vec<String>, s: String) {
+    hist.push(s);
+    if hist.len() > LOG_MAX_LINES {
+        let cut = hist.len() - LOG_MAX_LINES;
+        hist.drain(..cut);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Log window / capture / recording lifecycle
+// ---------------------------------------------------------------------------
+
+pub fn toggle_log() {
+    let a = app();
+    a.settings.log_visible = !a.settings.log_visible;
+    a.settings.save();
+}
+
+/// Apply the active theme (manual menu choice or OS) right now: egui
+/// visuals plus the native chrome of the root window. The glass windows
+/// re-style themselves from `theme_light` on their next frame.
+pub fn apply_theme_now(a: &mut App, ctx: &Context) {
+    let light = a.settings.theme.unwrap_or_else(os_light_theme);
+    a.theme_light = light;
+    theme::apply_theme(ctx, light);
+    style_widget_window(light);
+    ctx.request_repaint();
+}
+
+/// Menu: "Сменить хоткей…". The LL hook is installed once at startup and
+/// stays; it only acts while mode == Capture.
+pub fn start_capture() {
+    let a = app();
+    let u = crate::i18n::ui(&a.settings.lang);
+    a.set_mode(Mode::Capture);
+    a.capture_preview.clear();
+    a.preview_until = None;
+    log_line(u.capture_prompt);
+}
+
+/// Leave capture mode. `Some(hk)` registers the new hotkey (falling back to
+/// the old one when registration fails); `None` is a plain cancel (Esc).
+pub fn end_capture(hk: Option<HotKey>) {
+    let a = app();
+    let u = crate::i18n::ui(&a.settings.lang);
+    if a.mode() != Mode::Capture {
+        return;
+    }
+    if let Some(hk) = hk {
+        let old = a.rec_hotkey;
+        let _ = a.manager.unregister(old);
+        match a.manager.register(hk) {
+            Ok(()) => {
+                a.rec_hotkey = hk;
+                a.settings.hotkey = hk;
+                a.settings.save();
+                log_line(&crate::i18n::fill(u.hotkey_new, &[&hk]));
+            }
+            Err(e) => {
+                let rolled = a.manager.register(old).is_ok();
+                let tail = if rolled {
+                    crate::i18n::fill(u.hotkey_kept, &[&old])
+                } else {
+                    crate::i18n::fill(u.hotkey_rollback_fail, &[&old])
+                };
+                log_line(&format!(
+                    "{}, {}",
+                    crate::i18n::fill(u.hotkey_not_reg, &[&e]),
+                    tail
+                ));
+            }
+        }
+    } else {
+        log_line(u.capture_cancelled);
+    }
+    a.set_mode(Mode::Idle);
+}
+
+pub fn toggle_recording() {
+    if app().mode() == Mode::Recording {
+        finish_recording();
+    } else {
+        start_recording();
+    }
+}
+
+pub fn start_recording() {
+    // Clicking the widget while a hotkey capture is pending cancels it,
+    // otherwise the LL hook would stay installed and swallow the keyboard.
+    if app().mode() == Mode::Capture {
+        end_capture(None);
+    }
+    let a = app();
+    let u = crate::i18n::ui(&a.settings.lang);
+    match Session::new(&a.models, &a.settings.lang, Default::default()) {
+        Ok(s) => a.session = Some(s),
+        Err(e) => {
+            // Degraded start: log and stay idle instead of killing the app.
+            log_line(&crate::i18n::fill(u.session_fail, &[&e]));
+            return;
+        }
+    }
+    a.buf.clear();
+    a.acc.clear();
+    a.live_text.clear();
+    a.welcome_at = None;
+    a.welcome_now = false;
+    // Silence guard tied to the user's grace choice: no speech at all means
+    // tinyasr emits no Eou, so the session would run to the hard cap. The
+    // same grace is used everywhere: session start, word activity and
+    // post-phrase Eou. PTT never needs the guard: the release ends the
+    // session.
+    a.eou_deadline = if a.settings.autostop && !a.settings.ptt {
+        Some(Instant::now() + Duration::from_millis(a.settings.grace_ms))
+    } else {
+        None
+    };
+    a.started_at = Some(Instant::now());
+    let fg = foreground_hwnd();
+    if fg != 0 && !own_hwnd(fg) {
+        a.target_hwnd.store(fg, Ordering::Relaxed);
+    }
+    a.set_mode(Mode::Recording);
+    a.pulse = 0;
+    if a.settings.sounds && let Some(s) = a.sfx.as_ref() {
+        s.start();
+    }
+    log_line(u.recording);
+}
+
+/// Freeze the session, collect the final text, log it, copy to clipboard,
+/// then focus the target window (the one focused when dictation started) and
+/// send Ctrl+V so the text lands in its input field.
+pub fn finish_recording() {
+    let a = app();
+    // PTT bookkeeping: the hold that started this recording is over. Drop
+    // the bubble's style cache too — the bubble window is about to close,
+    // and a recreated window may reuse the same HWND value.
+    a.ptt_rec = false;
+    a.bubble_styled = None;
+    let u = crate::i18n::ui(&a.settings.lang);
+    if a.settings.sounds && let Some(s) = a.sfx.as_ref() {
+        s.stop();
+    }
+    // Known limitation: chunks that arrive while the blocking finish()
+    // decodes (~100-300 ms of speech tail) land in the channel after this
+    // drain and are dropped — the session cannot take them anymore.
+    while let Ok(chunk) = a.audio_rx.try_recv() {
+        a.buf.extend_from_slice(&chunk);
+    }
+    // Defensive: every caller guards on mode == Recording (which always has
+    // a session), so a missing session means a double finish — just settle.
+    let Some(mut s) = a.session.take() else {
+        a.set_mode(Mode::Idle);
+        return;
+    };
+    if !a.buf.is_empty() {
+        // The final push can freeze words too (Commit/Replace), exactly
+        // like the live loop's pushes: fold them into `acc` before the
+        // text is built, or the last committed words of the buffer are
+        // lost (finish() only returns what is still open).
+        let events = s.push(&a.buf);
+        a.buf.clear();
+        for ev in events {
+            match ev {
+                Event::Commit(ws) => a.acc.extend(ws),
+                Event::Replace(ws) => a.acc = ws,
+                _ => {}
+            }
+        }
+    }
+    // Start from the words already frozen during the recording (a pause can
+    // end the turn before we stop); finish() adds whatever is still open.
+    let mut text = words_to_text(&a.acc);
+    for ev in s.finish() {
+        match ev {
+            Event::Commit(ws) => {
+                let t = words_to_text(&ws);
+                if text.is_empty() {
+                    text = t;
+                } else {
+                    text.push(' ');
+                    text.push_str(&t);
+                }
+            }
+            Event::Replace(ws) => {
+                text = words_to_text(&ws);
+            }
+            _ => {}
+        }
+    }
+    let text = text.trim().to_string();
+    a.set_mode(Mode::Idle);
+    a.level = 0.0;
+    log_line(u.stopped);
+    if text.is_empty() {
+        log_line(u.no_speech);
+        return;
+    }
+    log_line(&crate::i18n::fill(u.result, &[&text]));
+    match Clipboard::new() {
+        Ok(mut cb) => {
+            if cb.set_text(&text).is_ok() {
+                // Return focus to the window the user was dictating into,
+                // then send Ctrl+V so the text lands in its input field.
+                let target = a.target_hwnd.load(Ordering::Relaxed);
+                let focused = set_foreground(target);
+                std::thread::sleep(Duration::from_millis(60));
+                let n = send_ctrl_v();
+                let title = foreground_title();
+                if n > 0 {
+                    log_line(&crate::i18n::fill(u.paste_ok, &[&title, &n, &focused]));
+                } else {
+                    log_line(&crate::i18n::fill(u.paste_fail, &[&title]));
+                }
+            } else {
+                log_line(u.clip_fail);
+            }
+        }
+        Err(e) => log_line(&crate::i18n::fill(u.clip_unavailable, &[&e])),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// eframe app
+// ---------------------------------------------------------------------------
+
+pub struct VoiceApp {
+    pub app: App,
+}
+
+impl eframe::App for VoiceApp {
+    /// Fully transparent clear color: every window paints its own glass
+    /// background (the widget disc, the menu card), so nothing else shows.
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        [0.0, 0.0, 0.0, 0.0]
+    }
+
+    /// App logic: hotkeys, audio, auto-stop. Runs even while the widget
+    /// window is hidden (the watcher thread requests repaints on hotkeys).
+    fn logic(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
+        // Fold log lines sent by other threads (tray, icon errors) into the
+        // history: the UI thread is log_hist's single owner.
+        let mut new_lines = false;
+        while let Ok(line) = self.app.log_rx.try_recv() {
+            push_hist(&mut self.app.log_hist, line);
+            new_lines = true;
+        }
+        if new_lines && self.app.settings.log_visible {
+            ctx.request_repaint();
+        }
+        // Tray icon clicks (set by tray_proc on the hook thread).
+        if TRAY_MENU.swap(false, Ordering::Relaxed) {
+            // A hidden root window runs no ui pass, so the menu viewport
+            // would never be created: reveal the widget together with the
+            // menu (the tray's "open settings" gesture).
+            if !self.app.settings.overlay_visible {
+                self.app.settings.overlay_visible = true;
+                self.app.settings.save();
+                self.app.vis_synced = Some(true);
+                ui::shared::set_widget_visible(ctx, true);
+                ui::shared::set_log_visible(ctx, true);
+                // The generic vis-sync below skips an already-synced state,
+                // so the hint needs restoring here as well.
+                ui::shared::set_hint_visible(ctx, true);
+                self.app.spawn_at = Some(Instant::now());
+                self.app.spawn_arm = 0;
+                self.app.collapse_at = None;
+                self.app.collapse_base = None;
+            }
+            self.app.menu_open = true;
+            self.app.menu_at = Some(Instant::now());
+            self.app.menu_base = None;
+            self.app.menu_arm = 1;
+        }
+        if TRAY_TOGGLE.swap(false, Ordering::Relaxed) {
+            self.app.settings.overlay_visible = !self.app.settings.overlay_visible;
+            self.app.settings.save();
+            // While dictating the widget stays visible even when the user
+            // collapses to the tray (right-click target for the menu): only
+            // play the spawn animation when it is a genuine reveal.
+            let rec = self.app.mode() == Mode::Recording;
+            let want = self.app.settings.overlay_visible || rec;
+            if want {
+                self.app.collapse_at = None;
+                self.app.collapse_base = None;
+                if !rec {
+                    self.app.spawn_at = Some(Instant::now());
+                    self.app.spawn_arm = 0;
+                }
+            } else {
+                // Collapsing to the tray: the disc folds away (widget-side
+                // animation) and the window hides on the last frame.
+                self.app.collapse_at = Some(Instant::now());
+                self.app.collapse_base = None;
+            }
+            // Apply right here: a hidden root window may render no frames,
+            // so the ui()-side visibility sync would never run.
+            self.app.vis_synced = Some(want);
+            if want {
+                ui::shared::set_widget_visible(ctx, want);
+            }
+            ui::shared::set_log_visible(ctx, self.app.settings.overlay_visible);
+            ui::shared::set_hint_visible(ctx, want);
+            ctx.request_repaint();
+        }
+        // Give the native window our mic icon (taskbar / alt-tab) once the
+        // widget window exists.
+        if !self.app.win_icon_set {
+            if self.app.widget_hwnd == 0 {
+                self.app.widget_hwnd = find_window(WIDGET_TITLE);
+            }
+            if self.app.widget_hwnd != 0 {
+                self.app.win_icon_set = true;
+                // Shared with the tray icon (created once, destroyed on exit).
+                let icon = crate::win32::mic_icon() as isize;
+                unsafe {
+                    SendMessageW(
+                        self.app.widget_hwnd as HWND,
+                        WM_SETICON,
+                        ICON_SMALL as _,
+                        icon,
+                    );
+                    SendMessageW(self.app.widget_hwnd as HWND, WM_SETICON, ICON_BIG as _, icon);
+                }
+            }
+        }
+        // First frame: place the widget window (saved position or centered).
+        if !self.app.positioned {
+            self.app.positioned = true;
+            match (self.app.settings.overlay_x, self.app.settings.overlay_y) {
+                (Some(x), Some(y)) => ui::shared::move_widget_center(
+                    ctx,
+                    x as f32 + ui::shared::WIDGET_PT / 2.0,
+                    y as f32 + ui::shared::WIDGET_PT / 2.0,
+                ),
+                _ => ui::shared::center_widget(ctx),
+            }
+        }
+        // Keep the native window visibility in sync with settings. The
+        // Option starts unsynced so the first frame always applies the
+        // saved state.
+        let want = self.app.settings.overlay_visible
+            // While dictating the disc shows even when "hidden", so there is
+            // always a right-click target to get the menu back.
+            || self.app.mode() == Mode::Recording;
+        if self.app.vis_synced != Some(want) {
+            self.app.vis_synced = Some(want);
+            if want {
+                self.app.collapse_at = None;
+                self.app.collapse_base = None;
+                ui::shared::set_widget_visible(ctx, want);
+                // Shown only because dictation started while collapsed to the
+                // tray: play the spawn animation instead of popping in.
+                if !self.app.settings.overlay_visible {
+                    self.app.spawn_at = Some(Instant::now());
+                    self.app.spawn_arm = 0;
+                }
+            } else {
+                // Mirror of the spawn, faster: fold away, then hide.
+                self.app.collapse_at = Some(Instant::now());
+                self.app.collapse_base = None;
+            }
+            // The console follows the hide/show setting, not the recording
+            // exception: collapsing to the tray hides it, restoring brings
+            // it back only if it was open.
+            ui::shared::set_log_visible(ctx, self.app.settings.overlay_visible);
+            ui::shared::set_hint_visible(ctx, want);
+        }
+        // Escape closes the settings menu (the LL hook swallows keys during
+        // hotkey capture, so the two never conflict).
+        if self.app.menu_open && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.app.menu_open = false;
+            self.app.menu_at = None;
+            self.app.menu_base = None;
+        }
+
+        // Adapt the egui visuals (menu, popups) to the Windows theme; the
+        // registry is cheap to poll, so theme switches apply live. A manual
+        // choice in the settings menu overrides the OS theme.
+        if self.app.theme_at.elapsed() >= Duration::from_secs(2) {
+            self.app.theme_at = Instant::now();
+            let light = self
+                .app
+                .settings
+                .theme
+                .unwrap_or_else(os_light_theme);
+            if light != self.app.theme_light {
+                self.app.theme_light = light;
+                theme::apply_theme(ctx, light);
+                // Win11 chrome for the root (widget) window too.
+                style_widget_window(light);
+            }
+        }
+
+        // Global hotkeys (forwarded from the watcher thread, each paired
+        // with the PTT snapshot taken at event time).
+        while let Ok((ev, ptt)) = self.app.hotkey_rx.try_recv() {
+            if ev.id == self.app.rec_hotkey.id() {
+                // Push-to-talk: record while held, stop on release. The
+                // `ptt_rec` flag covers a checkbox toggled between press and
+                // release — the hold that started a PTT recording still ends
+                // it on release.
+                if ptt || self.app.ptt_rec {
+                    match ev.state {
+                        HotKeyState::Pressed => {
+                            if self.app.mode() != Mode::Recording {
+                                start_recording();
+                                self.app.ptt_rec = true;
+                            }
+                        }
+                        HotKeyState::Released => {
+                            if self.app.mode() == Mode::Recording {
+                                finish_recording();
+                            }
+                            self.app.ptt_rec = false;
+                        }
+                    }
+                } else if ev.state == HotKeyState::Pressed {
+                    toggle_recording();
+                }
+            } else if ev.id == self.app.log_hotkey.id() && ev.state == HotKeyState::Pressed {
+                toggle_log();
+            }
+        }
+
+        // Hotkey-capture keys forwarded from the hook thread (modifiers
+        // were snapshotted there, at the moment of the key event).
+        while let Ok((vk, mods)) = self.app.key_rx.try_recv() {
+            if self.app.mode() != Mode::Capture {
+                continue;
+            }
+            if vk == 0x1B {
+                end_capture(None); // Escape cancels
+            } else if !matches!(vk, 0x10 | 0x11 | 0x12 | 0x5B | 0x5C)
+                && let Some(c) = vk_to_code(vk)
+            {
+                let hk = HotKey::new(Some(mods), c);
+                // Show the pending combination on the widget; it must
+                // survive the mode flip back to Idle for a moment.
+                self.app.capture_preview = hk.to_string();
+                self.app.preview_until = Some(Instant::now() + Duration::from_millis(PREVIEW_MS));
+                end_capture(Some(hk));
+            }
+        }
+
+        if self.app.quitting {
+            // Flush an in-flight recording so the dictated text is pasted
+            // instead of silently dropped on exit.
+            if self.app.mode() == Mode::Recording {
+                finish_recording();
+            }
+            remove_tray();
+            ctx.send_viewport_cmd(ViewportCommand::Close);
+            return;
+        }
+
+        if self.app.mode() == Mode::Recording {
+            self.app.pulse = self.app.pulse.wrapping_add(1);
+
+            // Collect and push audio.
+            let mut level_sum = 0.0f64;
+            let mut level_n = 0usize;
+            while let Ok(chunk) = self.app.audio_rx.try_recv() {
+                for s in &chunk {
+                    level_sum += (s * *s) as f64;
+                }
+                level_n += chunk.len();
+                self.app.buf.extend_from_slice(&chunk);
+            }
+            if level_n > 0 {
+                self.app.level = ((level_sum / level_n as f64).sqrt() as f32 * 4.0).clamp(0.0, 1.0);
+            }
+            // Silence timer tied to the user's grace choice: voice pauses
+            // the countdown, silence arms it — the pause counts from the
+            // last sound, not from the last ASR event. With a 5-10 s grace
+            // this leaves plenty of room for inter-word pauses.
+            if self.app.level > 0.12 {
+                self.app.eou_deadline = None;
+            } else if self.app.eou_deadline.is_none() && !self.app.settings.ptt {
+                self.app.eou_deadline = Some(
+                    Instant::now() + Duration::from_millis(self.app.settings.grace_ms),
+                );
+            }
+            if !self.app.buf.is_empty() {
+                let events = self.app.session.as_mut().unwrap().push(&self.app.buf);
+                self.app.buf.clear();
+                for ev in events {
+                    // Word activity pushes the deadline out: Commit/Replace
+                    // carry frozen words, Partial carries open ones. Empty
+                    // partials (silence/noise frames) carry no words and
+                    // leave the deadline untouched.
+                    let has_words = match &ev {
+                        Event::Commit(ws) | Event::Replace(ws) => !ws.is_empty(),
+                        Event::Partial { open, tail } => {
+                            !open.is_empty() || !tail.is_empty()
+                        }
+                        _ => false,
+                    };
+                    if has_words {
+                        // Words push the countdown out by the same grace:
+                        // the pause always counts from the last sound.
+                        self.app.eou_deadline = Some(
+                            Instant::now() + Duration::from_millis(self.app.settings.grace_ms),
+                        );
+                    }
+                    match ev {
+                        Event::Commit(ws) => {
+                            // Frozen during the pause: keep them, finish()
+                            // won't repeat them.
+                            self.app.acc.extend(ws);
+                        }
+                        Event::Replace(ws) => self.app.acc = ws,
+                        Event::Partial { open, tail } => {
+                            let committed = words_to_text(&self.app.acc);
+                            let partial = words_to_text(&[open, tail].concat());
+                            let text = if committed.is_empty() {
+                                partial
+                            } else {
+                                format!("{committed} {partial}")
+                            }
+                            .trim()
+                            .to_string();
+                            self.app.live_text = text.clone();
+                        }
+                        Event::Eou { p, .. } if p > 0.5 && self.app.settings.autostop => {
+                            self.app.eou_deadline = Some(
+                                Instant::now()
+                                    + Duration::from_millis(self.app.settings.grace_ms),
+                            );
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            let auto_stop = self.app.settings.autostop
+                && self
+                    .app
+                    .eou_deadline
+                    .is_some_and(|d| Instant::now() >= d);
+            let cap = self
+                .app
+                .started_at
+                .is_some_and(|t| t.elapsed().as_secs_f64() > MAX_RECORD_SECS);
+            if auto_stop || cap {
+                finish_recording();
+            }
+        } else {
+            // Idle or capture: drop audio.
+            while self.app.audio_rx.try_recv().is_ok() {}
+        }
+
+        // Keep the pulse animated while recording; run at frame rate during
+        // spawn/fade/hint animations so they are not choppy; otherwise wake up
+        // once a second so the theme poll above keeps running when nothing
+        // repaints.
+        let animating = self.app.spawn_at.is_some()
+            || self.app.menu_at.is_some()
+            || ((self.app.rec_fade > 0.02) != (self.app.mode() == Mode::Recording))
+            || (self.app.settings.hint_enabled && !self.app.hint_done)
+            || self.app.welcome_at.is_some();
+        ctx.request_repaint_after(Duration::from_millis(if animating {
+            16
+        } else if self.app.mode() == Mode::Recording {
+            PULSE_MS
+        } else {
+            1000
+        }));
+    }
+
+    /// Drawing: the widget fills the (transparent) central panel.
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let t_ui = std::time::Instant::now();
+        // Frame cadence probe: idle repaints land ~1 s apart by design, so a
+        // spike far above that means the main thread stalled somewhere.
+        thread_local! {
+            static LAST_UI: std::cell::Cell<Option<std::time::Instant>> =
+                const { std::cell::Cell::new(None) };
+        }
+        LAST_UI.with(|c| {
+            if let Some(prev) = c.get() {
+                let gap = t_ui.duration_since(prev);
+                if gap.as_millis() > 150 {
+                    eprintln!("frame gap: {:?} (log lines {})", gap, self.app.log_hist.len());
+                }
+            }
+            c.set(Some(t_ui));
+        });
+        let ctx = ui.ctx().clone();
+        egui::CentralPanel::default()
+            .frame(egui::Frame::NONE)
+            .show(ui, |ui| {
+                ui::widget::draw_widget(&mut self.app, &ctx, ui);
+            });
+        if self.app.menu_open {
+            ui::menu::draw_menu(&mut self.app, &ctx);
+        }
+        if self.app.settings.log_visible {
+            ui::log::draw_log(&mut self.app, &ctx);
+        }
+        // Welcome toast: 0.8 s after launch until ~4.5 s; recording cancels
+        // it (the bubble then carries the live transcription instead).
+        let mut welcome = false;
+        if let Some(t0) = self.app.welcome_at {
+            let e = t0.elapsed();
+            if e >= std::time::Duration::from_millis(7300) {
+                self.app.welcome_at = None;
+            } else {
+                welcome = e >= std::time::Duration::from_millis(800);
+            }
+        }
+        self.app.welcome_now = welcome;
+        // Entrance animation: the card fades in over ~0.5 s with an
+        // ease-out curve (fast start, soft landing — no visible steps),
+        // then the greeting types itself out over ~2 s. Both reset when
+        // the toast ends or is cancelled by recording.
+        if welcome {
+            let t = *self.app.welcome_anim_t.get_or_insert_with(Instant::now);
+            let e = t.elapsed().as_secs_f32();
+            let p = (e / 0.5).clamp(0.0, 1.0);
+            let inn = 1.0 - (1.0 - p).powi(3);
+            // Exit: the caret lingers a full second after typing ends
+            // (3.5 s -> 4.5 s), then the whole toast — card AND text —
+            // fades out over 1.8 s. The fade starts gently (alpha falls
+            // with 1−q², zero slope at the beginning) so the departure
+            // feels unhurried.
+            let q = ((e - 4.5) / 1.8).clamp(0.0, 1.0);
+            let out = 1.0 - q * q;
+            self.app.welcome_p = inn.min(out);
+            // Typewriter: ~3 s for the whole line (slow enough to read
+            // the characters land one by one).
+            self.app.welcome_tp = ((e - 0.5) / 3.0).clamp(0.0, 1.0);
+        } else {
+            self.app.welcome_anim_t = None;
+            self.app.welcome_p = 0.0;
+            self.app.welcome_tp = 0.0;
+        }
+        if self.app.mode() == Mode::Recording || welcome {
+            ui::bubble::draw_bubble(&mut self.app, &ctx);
+        }
+        ui::widget::draw_hint(&mut self.app, &ctx);
+        let d = t_ui.elapsed();
+        if d.as_millis() > 50 {
+            eprintln!("slow ui frame: {:?} (log lines {})", d, self.app.log_hist.len());
+        }
+    }
+}

@@ -1,0 +1,497 @@
+//! Settings menu as a separate frameless window (opened by right click):
+//! LWA_ALPHA glass chrome + faint egui tint, height measured from the content
+//! so everything always fits without scrolling. Anchored next to the widget
+//! only on the frame the window is created, so dragging the header sticks.
+
+use egui::{Color32, Context, Pos2, Vec2, ViewportBuilder, ViewportCommand};
+
+use crate::app::{start_capture, App};
+use crate::audio;
+use crate::settings::{GRACE_CHOICES_MS, CUSTOM_GRACE_SECS};
+use crate::ui::shared::*;
+use crate::win32::MENU_TITLE;
+
+/// Viewport id of the settings menu window.
+fn menu_vp() -> egui::ViewportId {
+    egui::ViewportId::from_hash_of("v2t_menu")
+}
+
+/// Width of the settings menu window in points.
+const MENU_WIDTH: f32 = 330.0;
+
+pub fn draw_menu(a: &mut App, ctx: &Context) {
+    let u = crate::i18n::ui(&a.settings.lang);
+    // Anchor the menu right next to the widget window, kept inside the
+    // virtual screen: flip to the widget's left when the right side is
+    // tight, and clamp Y for the (up to 1000 pt tall) menu.
+    let wr = widget_rect(ctx);
+    let sr = screen_rect_pt(ctx);
+    let x = if wr.max.x + 8.0 + MENU_WIDTH <= sr.max.x - 8.0 {
+        wr.max.x + 8.0
+    } else {
+        (wr.min.x - 8.0 - MENU_WIDTH).max(sr.min.x + 8.0)
+    };
+    let y = (wr.center().y - 190.0)
+        .clamp(sr.min.y + 8.0, (sr.max.y - a.menu_h - 8.0).max(sr.min.y + 8.0));
+    let pos = Pos2::new(x, y);
+    let mut builder = ViewportBuilder::default()
+        .with_title(MENU_TITLE)
+        .with_inner_size(Vec2::new(MENU_WIDTH, a.menu_h))
+        .with_resizable(false)
+        .with_decorations(false)
+        .with_transparent(true)
+        .with_always_on_top()
+        .with_taskbar(false);
+    if !crate::win32::glass_window_exists(MENU_TITLE) {
+        builder = builder.with_position(pos);
+    }
+
+    // Open animation (~300 ms): the window slides in from a lower-right
+    // offset to its anchor. No alpha fade — the window keeps its settled
+    // translucency (252) from the very first frame instead of flashing
+    // opaque and settling.
+    let e = match a.menu_at {
+        Some(t0) => {
+            let k = (t0.elapsed().as_secs_f32() / 0.3).clamp(0.0, 1.0);
+            if k >= 1.0 {
+                a.menu_at = None;
+                a.menu_base = None;
+                1.0
+            } else {
+                k * k * (3.0 - 2.0 * k)
+            }
+        }
+        None => 1.0,
+    };
+    // Drive the MENU viewport (not the root/widget one): reading its
+    // outer_rect and issuing OuterPosition against `ctx` directly would
+    // move the widget window instead — the menu would pop in without
+    // animation while the widget jiggled.
+    if a.menu_at.is_some()
+        && let Some(outer) = ctx.input_for(menu_vp(), |i| i.viewport().outer_rect)
+    {
+        if a.menu_base.is_none() {
+            if a.menu_arm > 0 {
+                a.menu_arm -= 1;
+            } else {
+                a.menu_base = Some(outer.min);
+            }
+        }
+        if let Some(base) = a.menu_base {
+            // The content measures taller than the anchor-time height while
+            // the animation runs (fit_height grows the window downward from
+            // a sticky top): keep the bottom edge on screen by shifting the
+            // target up with the measured height.
+            let sr = screen_rect_pt(ctx);
+            let y = base
+                .y
+                .min((sr.max.y - a.menu_h - 8.0).max(sr.min.y + 8.0))
+                .max(sr.min.y + 8.0);
+            ctx.send_viewport_cmd_to(
+                menu_vp(),
+                ViewportCommand::OuterPosition(egui::pos2(
+                    base.x + 24.0 * (1.0 - e),
+                    y + 18.0 * (1.0 - e),
+                )),
+            );
+        }
+    }
+    let (fill, stroke) = glass_tint(a.theme_light);
+    // Menu density: one fixed tint alpha for both themes so their
+    // transparency matches (the bubble and log keep the shared value).
+    let fill = Color32::from_rgba_unmultiplied(fill.r(), fill.g(), fill.b(), 212);
+    // Glass look = window alpha (252/255) + milky egui tint + hairline
+    // stroke: dense but still translucent, identical in both themes. No DWM
+    // backdrop: on a fresh open the Mica slab latched opaque in the dark
+    // theme. Restyle only on creation / theme flip: per-frame DWM churn
+    // flickered the backdrop on the light theme.
+    crate::win32::style_glass_once(MENU_TITLE, a.theme_light, 252, &mut a.menu_styled);
+    // Keep the window hidden until its DWM chrome + alpha are applied, so
+    // the first presented frame is already the settled translucent look —
+    // no opaque flash before the translucency kicks in.
+    let styled_now = a.menu_styled.is_some() && crate::win32::find_window(MENU_TITLE) != 0;
+    builder = builder.with_visible(styled_now);
+
+    let mut close = false;
+    let mut measured: Option<f32> = None;
+    ctx.show_viewport_immediate(menu_vp(), builder, |ui, _class| {
+        if close_requested(ctx) {
+            close = true;
+            return;
+        }
+        // CentralPanel (not Frame) on purpose: it always covers the whole
+        // viewport, so no strip of the bare window surface shows through
+        // while the window is being resized to fit the content.
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::new()
+                    .fill(fill)
+                    .stroke(egui::Stroke::new(1.0, stroke))
+                    // Tight top margin: the header caption sits near the
+                    // window edge like a native title bar.
+                    .inner_margin(egui::Margin {
+                        left: 16,
+                        right: 16,
+                        top: 4,
+                        bottom: 16,
+                    })
+                    .outer_margin(crate::ui::shared::CARD_RING)
+                    .corner_radius(egui::CornerRadius::same(
+                        crate::ui::shared::CARD_RADIUS,
+                    )),
+            )
+            .show(ui, |ui| {
+                if glass_header(ui, ctx, u.settings) {
+                    close = true;
+                }
+                ui.add_space(6.0);
+                menu_body(a, ui, ctx, &mut close);
+                // Bottom of the last widget, in viewport points.
+                measured = Some(ui.min_rect().max.y);
+            });
+    });
+
+    // Size-to-fit: re-measure every frame and resize the window on the next
+    // one (a changed builder inner_size is applied by eframe as a command).
+    if let Some(bottom) = measured {
+        a.menu_h = fit_height(a.menu_h, bottom, 18.0, 240.0, 1000.0, 1.5);
+    }
+    if close {
+        a.menu_open = false;
+        a.menu_at = None;
+        a.menu_base = None;
+        // Drop the style cache: a recreated window may reuse the same HWND
+        // value, and the early-return would skip LWA_ALPHA/DWM/NCCALCSIZE.
+        a.menu_styled = None;
+    }
+}
+
+/// Phone-style switch row: label on the left, sliding track + knob on
+/// the right. `t` (0..1) is the animated knob position. Returns true when
+/// the state flipped.
+fn toggle_row(ui: &mut egui::Ui, t: f32, label: &str) -> bool {
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 26.0), egui::Sense::click());
+    let p = ui.painter();
+    p.text(
+        rect.left_center() + egui::vec2(2.0, 0.0),
+        egui::Align2::LEFT_CENTER,
+        label,
+        egui::FontId::proportional(14.0),
+        ui.visuals().text_color(),
+    );
+    // Track: accent pill when on, neutral gray when off (cross-faded by t).
+    let sw = egui::vec2(38.0, 20.0);
+    let sr = egui::Rect::from_center_size(
+        rect.right_center() - egui::vec2(sw.x / 2.0, 0.0),
+        sw,
+    );
+    let r = sw.y / 2.0;
+    let off = Color32::from_gray(if ui.visuals().dark_mode { 90 } else { 170 });
+    let on = ui.visuals().selection.bg_fill;
+    let mix = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * t) as u8;
+    let track = Color32::from_rgb(mix(off.r(), on.r()), mix(off.g(), on.g()), mix(off.b(), on.b()));
+    p.rect(sr, r, track, egui::Stroke::NONE, egui::StrokeKind::Middle);
+    // Knob: white disc sliding between the track ends.
+    let kr = r - 3.0;
+    let kc = egui::pos2(
+        sr.min.x + 3.0 + kr + t * (sr.width() - 6.0 - 2.0 * kr),
+        sr.center().y,
+    );
+    p.circle(kc, kr, Color32::WHITE, egui::Stroke::NONE);
+    response.clicked()
+}
+
+/// Eases a switch knob position `cur` toward `target` (0..1); requests a
+/// repaint while it moves so the knob glides like a native phone switch.
+fn step_switch_anim(cur: f32, target: f32, ctx: &Context) -> f32 {
+    if (cur - target).abs() > 0.01 {
+        ctx.request_repaint();
+        cur + (target - cur) * 0.35
+    } else {
+        target
+    }
+}
+
+/// iOS-style segmented control: one capsule container, the selected segment
+/// carries an accent pill that slides between segments (`anim` is the
+/// animated segment index). Returns the clicked segment index.
+fn segment_row(ui: &mut egui::Ui, labels: &[String], anim: f32) -> Option<usize> {
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 30.0), egui::Sense::click());
+    let pad = 3.0;
+    let inner = egui::Rect::from_min_max(
+        rect.min + egui::vec2(pad, pad),
+        rect.max - egui::vec2(pad, pad),
+    );
+    let n = labels.len();
+    let w = inner.width() / n as f32;
+    let p = ui.painter();
+    // Capsule container behind the segments.
+    p.rect(
+        inner,
+        inner.height() / 2.0,
+        ui.visuals().faint_bg_color,
+        egui::Stroke::NONE,
+        egui::StrokeKind::Middle,
+    );
+    // Accent pill sliding over the selected segment.
+    let pill = egui::Rect::from_min_size(
+        egui::pos2(inner.min.x + anim * w + 1.0, inner.min.y + 1.0),
+        egui::vec2(w - 2.0, inner.height() - 2.0),
+    );
+    p.rect(
+        pill,
+        pill.height() / 2.0,
+        ui.visuals().selection.bg_fill,
+        egui::Stroke::NONE,
+        egui::StrokeKind::Middle,
+    );
+    // Labels: white under the pill, muted elsewhere (flips at the midpoint).
+    for (i, label) in labels.iter().enumerate() {
+        let col = if (anim - i as f32).abs() < 0.5 {
+            Color32::WHITE
+        } else {
+            ui.visuals().text_color()
+        };
+        p.text(
+            egui::pos2(inner.min.x + (i as f32 + 0.5) * w, inner.center().y),
+            egui::Align2::CENTER_CENTER,
+            label,
+            egui::FontId::proportional(13.0),
+            col,
+        );
+    }
+    if response.clicked() {
+        let pos = response.interact_pointer_pos()?;
+        Some((((pos.x - inner.min.x) / w) as usize).min(n - 1))
+    } else {
+        None
+    }
+}
+
+/// Menu contents: recording options, microphone, window actions.
+fn menu_body(a: &mut App, ui: &mut egui::Ui, ctx: &Context, close: &mut bool) {
+    let u = crate::i18n::ui(&a.settings.lang);
+    // --- Recording ---
+    menu_section(ui, u.sec_recording);
+    if menu_button(ui, &crate::i18n::fill(u.change_hotkey, &[&a.rec_hotkey])) {
+        *close = true;
+        start_capture();
+    }
+    // Phone-style switch rows for the recording options.
+    let ptt_target = if a.settings.ptt { 1.0 } else { 0.0 };
+    a.ptt_anim = step_switch_anim(a.ptt_anim, ptt_target, ctx);
+    if toggle_row(ui, a.ptt_anim, u.ptt_label) {
+        a.settings.ptt = !a.settings.ptt;
+        a.settings.save();
+        // Keep the watcher-thread mirror in sync (events carry the snapshot).
+        crate::app::PTT.store(a.settings.ptt, std::sync::atomic::Ordering::Relaxed);
+        crate::app::log_line(&crate::i18n::fill(
+            u.ptt_log,
+            &[&if a.settings.ptt { u.on } else { u.off }],
+        ));
+    }
+    let auto_target = if a.settings.autostop { 1.0 } else { 0.0 };
+    a.autostop_anim = step_switch_anim(a.autostop_anim, auto_target, ctx);
+    if toggle_row(ui, a.autostop_anim, u.autostop) {
+        a.settings.autostop = !a.settings.autostop;
+        a.settings.save();
+        crate::app::log_line(&crate::i18n::fill(
+            u.autostop_log,
+            &[&if a.settings.autostop { u.on } else { u.off }],
+        ));
+    }
+    let sfx_target = if a.settings.sounds { 1.0 } else { 0.0 };
+    a.sounds_anim = step_switch_anim(a.sounds_anim, sfx_target, ctx);
+    if toggle_row(ui, a.sounds_anim, u.sounds) {
+        a.settings.sounds = !a.settings.sounds;
+        a.settings.save();
+        crate::app::log_line(&crate::i18n::fill(
+            u.sounds_log,
+            &[&if a.settings.sounds { u.on } else { u.off }],
+        ));
+    }
+    // --- Auto-stop pause (segmented control + custom seconds) ---
+    ui.add_space(6.0);
+    menu_section(ui, u.sec_pause);
+    let mut grace_labels: Vec<String> = GRACE_CHOICES_MS
+        .iter()
+        .map(|ms| {
+            if ms.is_multiple_of(1000) {
+                crate::i18n::fill(u.sec_s, &[&(ms / 1000)])
+            } else {
+                crate::i18n::fill(u.ms, &[ms])
+            }
+        })
+        .collect();
+    grace_labels.push(u.custom.to_string());
+    a.seg_grace_anim = step_switch_anim(a.seg_grace_anim, a.grace_choice as f32, ctx);
+    if let Some(i) = segment_row(ui, &grace_labels, a.seg_grace_anim)
+        && i != a.grace_choice as usize
+    {
+        a.grace_choice = i as u8;
+        a.settings.grace_ms = if i < GRACE_CHOICES_MS.len() {
+            GRACE_CHOICES_MS[i]
+        } else {
+            a.settings.custom_grace_ms
+        };
+        a.settings.save();
+    }
+    // Custom pause: whole seconds, applied live while its segment is active.
+    if a.grace_choice as usize >= GRACE_CHOICES_MS.len() {
+        let mut secs = (a.settings.custom_grace_ms / 1000)
+            .clamp(*CUSTOM_GRACE_SECS.start(), *CUSTOM_GRACE_SECS.end());
+        let dv = egui::DragValue::new(&mut secs)
+            .range(CUSTOM_GRACE_SECS.clone())
+            .speed(1)
+            .suffix(u.sec_unit);
+        if ui.add(dv).changed() {
+            a.settings.custom_grace_ms = secs * 1000;
+            a.settings.grace_ms = a.settings.custom_grace_ms;
+            a.settings.save();
+        }
+    }
+
+    // --- Decode language ---
+    ui.add_space(10.0);
+    glass_separator(ui);
+    ui.add_space(8.0);
+    menu_section(ui, u.sec_lang);
+    let lang_idx = crate::asr::DECODE_LANGS
+        .iter()
+        .position(|(c, _)| *c == a.settings.lang)
+        .unwrap_or(0);
+    a.seg_lang_anim = step_switch_anim(a.seg_lang_anim, lang_idx as f32, ctx);
+    let lang_labels: Vec<String> =
+        crate::asr::DECODE_LANGS.iter().map(|(_, n)| (*n).to_string()).collect();
+    if let Some(i) = segment_row(ui, &lang_labels, a.seg_lang_anim) {
+        let (code, name) = crate::asr::DECODE_LANGS[i];
+        if code != a.settings.lang {
+            a.settings.lang = code.to_string();
+            a.settings.save();
+            crate::app::log_line(&crate::i18n::fill(u.lang_log, &[&name]));
+            // The tray tooltip lives outside egui — re-apply it by hand.
+            crate::win32::refresh_tray_tip();
+        }
+    }
+
+    // --- Theme ---
+    ui.add_space(10.0);
+    glass_separator(ui);
+    ui.add_space(8.0);
+    menu_section(ui, u.sec_theme);
+    let theme_idx: usize = match a.settings.theme {
+        None => 0,
+        Some(true) => 1,
+        Some(false) => 2,
+    };
+    a.seg_theme_anim = step_switch_anim(a.seg_theme_anim, theme_idx as f32, ctx);
+    let theme_labels: Vec<String> = [u.theme_auto_s, u.theme_light, u.theme_dark]
+        .iter()
+        .map(|s| (*s).to_string())
+        .collect();
+    if let Some(i) = segment_row(ui, &theme_labels, a.seg_theme_anim) {
+        let new_theme = match i {
+            1 => Some(true),
+            2 => Some(false),
+            _ => None,
+        };
+        if new_theme != a.settings.theme {
+            a.settings.theme = new_theme;
+            a.settings.save();
+            crate::app::apply_theme_now(a, ctx);
+        }
+    }
+
+    // --- Microphone ---
+    ui.add_space(10.0);
+    glass_separator(ui);
+    ui.add_space(8.0);
+    menu_section(ui, u.sec_mic);
+    let mics = audio::mic_list();
+    // ComboBox (listbox) picker: "по умолчанию" + every detected device;
+    // the full width matches the other menu rows.
+    let mut options = vec![u.mic_default.to_string()];
+    options.extend(mics.iter().cloned());
+    // A saved device that is not currently enumerated (e.g. a disconnected
+    // BT headset) would vanish from the list and lock the combo on
+    // "по умолчанию": show it explicitly so it can be seen and replaced.
+    let cur_idx = match a.settings.mic.as_ref() {
+        None => 0,
+        Some(c) => match options.iter().position(|o| o == c) {
+            Some(i) => i,
+            None => {
+                options.push(crate::i18n::fill(u.mic_offline, &[&c]));
+                options.len() - 1
+            }
+        },
+    };
+    let mut idx = cur_idx;
+    let combo_w = ui.available_width();
+    egui::ComboBox::from_id_salt("mic_pick")
+        .selected_text(options[cur_idx].clone())
+        .width(combo_w)
+        .show_ui(ui, |ui| {
+            // Long device names wrap onto extra lines instead of being
+            // truncated at the popup edge (the combo forces Extend).
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
+            for (i, o) in options.iter().enumerate() {
+                ui.selectable_value(&mut idx, i, o);
+            }
+        });
+    if idx != cur_idx {
+        a.settings.mic = if idx == 0 {
+            None
+        } else if idx - 1 < mics.len() {
+            mics.get(idx - 1).cloned()
+        } else {
+            // The stale-device row: no enumerated device behind it — keep
+            // the saved name, or the combo snaps back to "по умолчанию".
+            a.settings.mic.clone()
+        };
+        a.settings.save();
+        audio::open_mic();
+    }
+
+    // --- Window ---
+    ui.add_space(10.0);
+    glass_separator(ui);
+    ui.add_space(8.0);
+    menu_section(ui, u.sec_window);
+    // Phone-style switch row: enable/disable the launch gestures hint.
+    // Turning it on re-arms the tooltip so it shows right away for its
+    // 5 s window. The knob position animates toward the target (easing
+    // per frame) like the native phone switches do.
+    let target = if a.settings.hint_enabled { 1.0 } else { 0.0 };
+    a.sw_anim = step_switch_anim(a.sw_anim, target, ctx);
+    if toggle_row(ui, a.sw_anim, u.hint_toggle) {
+        a.settings.hint_enabled = !a.settings.hint_enabled;
+        a.settings.save();
+        a.hint_at = None;
+        a.hint_done = !a.settings.hint_enabled;
+        crate::app::log_line(&crate::i18n::fill(
+            u.hint_log,
+            &[&if a.settings.hint_enabled { u.on } else { u.off }],
+        ));
+    }
+    let hide = a.settings.overlay_visible;
+    if menu_button(ui, if hide { u.hide_mic } else { u.show_mic }) {
+        *close = true;
+        a.settings.overlay_visible = !hide;
+        a.settings.save();
+        // Collapse to the tray: the console hides with the widget.
+        set_widget_visible(ctx, !hide);
+        set_log_visible(ctx, !hide);
+        // Restoring plays the spawn animation like the tray toggle does;
+        // the resting spot comes from the collapse preset or a capture.
+        if !hide {
+            a.spawn_at = Some(std::time::Instant::now());
+            a.spawn_arm = 0;
+        }
+    }
+    if menu_button(ui, u.quit) {
+        *close = true;
+        a.quitting = true;
+    }
+}

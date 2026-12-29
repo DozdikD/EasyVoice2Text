@@ -1,0 +1,256 @@
+//! Shared UI helpers: viewport options/positioning, the glass palette, the
+//! frameless glass header and the menu widgets.
+
+use egui::{Color32, Context, Pos2, Rect, Vec2, ViewportBuilder, ViewportCommand};
+
+/// Widget window inner size, logical points (the OS scales it per monitor).
+pub const WIDGET_PT: f32 = 76.0;
+
+/// Root (widget) viewport options: small, frameless, transparent, topmost.
+pub fn widget_options() -> ViewportBuilder {
+    ViewportBuilder::default()
+        .with_title(crate::win32::WIDGET_TITLE)
+        .with_inner_size(Vec2::splat(WIDGET_PT))
+        .with_decorations(false)
+        .with_resizable(false)
+        .with_transparent(true)
+        .with_always_on_top()
+        .with_taskbar(false)
+        .with_visible(false)
+}
+
+/// Center the widget window on its monitor.
+pub fn center_widget(ctx: &Context) {
+    if let Some(cmd) = ViewportCommand::center_on_screen(ctx) {
+        ctx.send_viewport_cmd(cmd);
+    }
+}
+
+/// Show or hide the widget window. The tray icon stays as the restore path
+/// while hidden.
+pub fn set_widget_visible(ctx: &Context, on: bool) {
+    ctx.send_viewport_cmd(ViewportCommand::Visible(on));
+}
+
+/// Show or hide the debug console together with the widget: collapsing to
+/// the tray hides both windows at once.
+pub fn set_log_visible(ctx: &Context, on: bool) {
+    ctx.send_viewport_cmd_to(crate::ui::log::log_vp(), ViewportCommand::Visible(on));
+}
+
+/// Show or hide the first-run hint together with the widget: it is drawn
+/// from the root pass, so collapsing to the tray would otherwise leave it
+/// floating on screen with no way to dismiss it.
+pub fn set_hint_visible(ctx: &Context, on: bool) {
+    ctx.send_viewport_cmd_to(
+        egui::ViewportId::from_hash_of("v2t_hint"),
+        ViewportCommand::Visible(on),
+    );
+}
+
+/// Move the widget window so its center lands at (x, y) in screen points.
+pub fn move_widget_center(ctx: &Context, x: f32, y: f32) {
+    ctx.send_viewport_cmd(ViewportCommand::OuterPosition(Pos2::new(
+        x - WIDGET_PT / 2.0,
+        y - WIDGET_PT / 2.0,
+    )));
+}
+
+/// Outer rect of the widget window (fallback: a small rect near the origin).
+pub fn widget_rect(ctx: &Context) -> Rect {
+    ctx.input(|i| i.viewport().outer_rect)
+        .unwrap_or_else(|| Rect::from_center_size(egui::pos2(40.0, 40.0), egui::vec2(80.0, 80.0)))
+}
+
+/// Bounds of the whole virtual desktop (all monitors combined) in screen
+/// points. Viewport coordinates are global with (0,0) at the virtual screen
+/// origin, so this is the rect to clamp placements against — a single
+/// monitor's `monitor_size` would misplace the bubble/hint on a second
+/// monitor.
+pub fn screen_rect_pt(ctx: &Context) -> Rect {
+    let (vx, vy, w, h) = crate::win32::virtual_screen_px();
+    let ppp = ctx.pixels_per_point().max(0.01);
+    // The virtual screen can start left/above the primary monitor
+    // (negative SM_X/YVIRTUALSCREEN): keep that origin, not ZERO.
+    Rect::from_min_size(
+        Pos2::new(vx as f32 / ppp, vy as f32 / ppp),
+        Vec2::new(w as f32 / ppp, h as f32 / ppp),
+    )
+}
+
+/// Corner radius of the glass cards (menu / bubble / log / widget plate):
+/// the window surface is transparent around the panel, so a rounded panel
+/// shows the desktop through the cut corners. The windows use DWM square
+/// corners (DWMWCP_DONOT_ROUND) so their own rounding never adds a stray
+/// arc around the card.
+pub const CARD_RADIUS: u8 = 16;
+
+/// Inset of a glass card's frame inside the window. The hairline stroke uses
+/// StrokeKind::Inside, so it stays fully on the surface even when the card
+/// is flush to the window edge; no inset is needed (a previous 1 px inset
+/// made the window's own translucent edge show as a stray outline).
+///
+/// The frame's total margin also grows the outer rect, which the size-to-fit
+/// viewport math (min_rect / max_rect) relies on — keeping the constant here
+/// documents that the zero value is deliberate.
+pub const CARD_RING: egui::Margin = egui::Margin::ZERO;
+
+/// The shared glass card palette (menu / bubble / log panels): milky or
+/// smoked tint over the LWA_ALPHA-transparent window + hairline stroke.
+/// Both themes use a comparable tint alpha so the see-through level
+/// matches; the dark one is smoked glass.
+pub fn glass_tint(light: bool) -> (Color32, Color32) {
+    if light {
+        (
+            Color32::from_rgba_unmultiplied(248, 248, 251, 220),
+            Color32::from_rgba_unmultiplied(255, 255, 255, 190),
+        )
+    } else {
+        (
+            Color32::from_rgba_unmultiplied(22, 22, 28, 200),
+            Color32::from_rgba_unmultiplied(255, 255, 255, 44),
+        )
+    }
+}
+
+/// True when the user asked to close a frameless glass window (native
+/// caption close, or Esc while THIS window has the keyboard focus — Esc in
+/// another window must not close it too).
+pub fn close_requested(ctx: &Context) -> bool {
+    ctx.input(|i| {
+        i.viewport().close_requested()
+            || (i.key_pressed(egui::Key::Escape) && i.viewport().focused.unwrap_or(false))
+    })
+}
+
+/// Size-to-fit with hysteresis: given the measured content bottom (viewport
+/// points) and the window frame padding, return the new window height. Only
+/// changes meaningfully past `hysteresis` so the surface never lags the
+/// window and leaves a bare strip.
+pub fn fit_height(current: f32, bottom: f32, pad: f32, min: f32, max: f32, hysteresis: f32) -> f32 {
+    let need = (bottom + pad).ceil().clamp(min, max);
+    if (need - current).abs() > hysteresis {
+        need
+    } else {
+        current
+    }
+}
+
+/// Frameless glass header shared by the settings menu and the debug console:
+/// painted title + ✕ button, dragging via the native move loop (StartDrag —
+/// screen-space, no per-frame position feedback). Returns `closed`.
+pub fn glass_header(ui: &mut egui::Ui, ctx: &Context, title: &str) -> bool {
+    let dark = ui.visuals().dark_mode;
+    let (hrect, resp) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width(), 34.0),
+        egui::Sense::click_and_drag(),
+    );
+    let csz = 24.0;
+    // Close button hugs the window edge (the panel margin is only 12–16px,
+    // so +10 keeps the 24px hover circle just inside it).
+    let ccenter = Pos2::new(
+        hrect.max.x - csz / 2.0 + 10.0,
+        hrect.min.y + csz / 2.0,
+    );
+    let crect = Rect::from_center_size(ccenter, egui::vec2(csz, csz));
+    let pointer = ctx.input(|i| i.pointer.latest_pos());
+    let over_close = pointer.map(|p| crect.expand(3.0).contains(p)).unwrap_or(false);
+
+    let p = ui.painter();
+    p.text(
+        Pos2::new(hrect.min.x + 2.0, hrect.min.y + 12.0),
+        egui::Align2::LEFT_CENTER,
+        title,
+        egui::FontId::proportional(14.5),
+        if dark {
+            Color32::from_gray(238)
+        } else {
+            Color32::from_gray(28)
+        },
+    );
+    if over_close {
+        p.circle_filled(
+            ccenter,
+            csz / 2.0,
+            if dark {
+                Color32::from_rgba_unmultiplied(255, 255, 255, 30)
+            } else {
+                Color32::from_rgba_unmultiplied(0, 0, 0, 18)
+            },
+        );
+    }
+    p.text(
+        ccenter,
+        egui::Align2::CENTER_CENTER,
+        "✕",
+        egui::FontId::proportional(13.0),
+        if dark {
+            Color32::from_gray(228)
+        } else {
+            Color32::from_gray(45)
+        },
+    );
+
+    let mut close = false;
+    // Native move loop (same as the widget): the system drag moves the
+    // window in screen space. Re-sent every frame while pressed: the first
+    // press may only focus the window (StartDrag is ignored without focus).
+    if resp.is_pointer_button_down_on() {
+        let primary = ctx
+            .input(|i| i.pointer.button_down(egui::PointerButton::Primary));
+        if primary && !over_close {
+            ctx.send_viewport_cmd(ViewportCommand::StartDrag);
+        }
+    }
+    if resp.clicked() && over_close {
+        close = true;
+    }
+    close
+}
+
+/// Engraved glass groove: a dark hairline with a bright line under it.
+pub fn glass_separator(ui: &mut egui::Ui) {
+    let (rect, _) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 7.0), egui::Sense::hover());
+    let y = (rect.min.y + rect.max.y) / 2.0;
+    let dark = ui.visuals().dark_mode;
+    let p = ui.painter();
+    let (xa, xb) = (rect.min.x, rect.max.x);
+    p.line_segment(
+        [Pos2::new(xa, y - 0.5), Pos2::new(xb, y - 0.5)],
+        egui::Stroke::new(1.0, if dark {
+            Color32::from_rgba_unmultiplied(0, 0, 0, 90)
+        } else {
+            Color32::from_rgba_unmultiplied(120, 130, 145, 70)
+        }),
+    );
+    p.line_segment(
+        [Pos2::new(xa, y + 0.5), Pos2::new(xb, y + 0.5)],
+        egui::Stroke::new(1.0, if dark {
+            Color32::from_rgba_unmultiplied(255, 255, 255, 34)
+        } else {
+            Color32::from_rgba_unmultiplied(255, 255, 255, 210)
+        }),
+    );
+}
+
+/// Section caption: Fluent-style small uppercase label in weak color.
+pub fn menu_section(ui: &mut egui::Ui, title: &str) {
+    ui.add_space(4.0);
+    ui.label(
+        egui::RichText::new(title.to_uppercase())
+            .size(11.0)
+            .strong()
+            .color(ui.visuals().weak_text_color()),
+    );
+    ui.add_space(6.0);
+}
+
+/// Full-width glass button (34 px, Fluent control height).
+pub fn menu_button(ui: &mut egui::Ui, label: &str) -> bool {
+    ui.add_sized(
+        egui::vec2(ui.available_width(), 34.0),
+        egui::Button::new(label),
+    )
+    .clicked()
+}

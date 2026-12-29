@@ -1,0 +1,165 @@
+//! Microphone capture (cpal): device enumeration and the input stream.
+
+use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+
+use crate::app::{app, log_line};
+
+/// Names of all input devices (for the settings menu).
+pub fn mic_list() -> Vec<String> {
+    app()
+        .host
+        .input_devices()
+        .map(|it| {
+            it.filter_map(|d| d.description().ok())
+                .map(|desc| desc.name().to_string())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Convert a captured chunk to 16 kHz mono (what tinyasr expects): average
+/// the channels down, then linearly resample. The sub-sample tail that the
+/// next output sample would need is kept in `tail` and prepended to the next
+/// chunk, so chunk boundaries do not distort the signal.
+fn to_16k_mono(data: &[f32], src: u32, ch: u16, tail: &mut Vec<f32>) -> Vec<f32> {
+    if src == 16_000 && ch == 1 && tail.is_empty() {
+        return data.to_vec();
+    }
+    // Downmix to mono.
+    let mono: Vec<f32> = if ch <= 1 {
+        data.to_vec()
+    } else {
+        data.chunks(ch as usize)
+            .map(|f| f.iter().sum::<f32>() / f.len() as f32)
+            .collect()
+    };
+    let mut buf = std::mem::take(tail);
+    buf.extend_from_slice(&mono);
+    let ratio = src as f64 / 16_000.0;
+    // ceil(): a source rate BELOW 16 kHz (e.g. an 8 kHz fallback config)
+    // makes `ratio as usize` zero — integer division would then panic.
+    let mut out: Vec<f32> = Vec::with_capacity((buf.len() as f64 / ratio).ceil() as usize + 1);
+    let mut pos = 0.0f64;
+    while (pos as usize) + 1 < buf.len() {
+        let i = pos as usize;
+        let f = (pos - i as f64) as f32;
+        out.push(buf[i] * (1.0 - f) + buf[i + 1] * f);
+        pos += ratio;
+    }
+    *tail = buf[(pos as usize).min(buf.len())..].to_vec();
+    out
+}
+
+/// (Re)open the input stream on the configured device. Candidate order: the
+/// device saved in settings, the system default, then everything else. Some
+/// endpoints (e.g. a disconnected BT headset) still enumerate but fail to
+/// initialize, so try each candidate in turn. Within a device: the preferred
+/// 16 kHz mono config first, then the device default (some endpoints refuse a
+/// fixed rate) — a foreign rate is resampled on the fly.
+pub fn open_mic() {
+    let t_all = std::time::Instant::now();
+    let a = app();
+    let u = crate::i18n::ui(&a.settings.lang);
+    let want = a.settings.mic.clone();
+    let all: Vec<cpal::Device> = a
+        .host
+        .input_devices()
+        .map(|it| it.collect())
+        .unwrap_or_default();
+    eprintln!("enum devices: {:?}", t_all.elapsed());
+    let t_def = std::time::Instant::now();
+    let mut candidates: Vec<cpal::Device> = Vec::new();
+    if let Some(w) = &want {
+        for d in &all {
+            if d.description().map(|x| x.name() == w.as_str()).unwrap_or(false)
+                && !candidates.contains(d)
+            {
+                candidates.push(d.clone());
+            }
+        }
+    }
+    if let Some(d) = a
+        .host
+        .default_input_device()
+        .filter(|d| !candidates.contains(d))
+    {
+        candidates.push(d);
+    }
+    for d in all {
+        if !candidates.contains(&d) {
+            candidates.push(d);
+        }
+    }
+    eprintln!("candidates: {:?} (default {})", t_def.elapsed(), candidates.len());
+    let mut last_err = String::new();
+    for device in candidates {
+        let name = device
+            .description()
+            .map(|x| x.name().to_string())
+            .unwrap_or_else(|_| "?".to_string());
+        // Preferred config, then the device default as a fallback.
+        let preferred = cpal::StreamConfig {
+            channels: 1,
+            sample_rate: 16_000,
+            buffer_size: cpal::BufferSize::Default,
+        };
+        let fallback = device
+            .default_input_config()
+            .ok()
+            .map(|c| c.config())
+            .filter(|c| *c != preferred);
+        eprintln!("default cfg: {:?} ({:?})", t_def.elapsed(), fallback.map(|c| c.sample_rate));
+        let mut opened: Option<(cpal::Stream, u32)> = None;
+        for cfg in [preferred].into_iter().chain(fallback) {
+            let tx = a.audio_tx.clone();
+            let rate = cfg.sample_rate;
+            let ch = cfg.channels;
+            let tail = std::cell::RefCell::new(Vec::new());
+            let first = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let f2 = first.clone();
+            let t0 = std::time::Instant::now();
+            let r = device.build_input_stream(
+                cfg,
+                move |data: &[f32], _| {
+                    if !f2.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                        eprintln!("first chunk: {:?}", t0.elapsed());
+                    }
+                    let chunk = to_16k_mono(data, rate, ch, &mut tail.borrow_mut());
+                    let _ = tx.send(chunk);
+                },
+                Box::new(|err| eprintln!("audio stream error: {err}")),
+                None,
+            );
+            eprintln!("build {name} @{}Hz: {:?} {:?}", rate, t0.elapsed(), r.is_ok());
+            match r {
+                Ok(stream) => {
+                    opened = Some((stream, rate));
+                    break;
+                }
+                Err(e) => last_err = format!("{name}: {e}"),
+            }
+        }
+        if let Some((stream, rate)) = opened {
+            let t2 = std::time::Instant::now();
+            match stream.play() {
+                Ok(()) => {
+                    eprintln!("play: {:?}", t2.elapsed());
+                    let t3 = std::time::Instant::now();
+                    if let Some(old) = a.stream.replace(stream) {
+                        drop(old);
+                    }
+                    eprintln!(
+                        "drop old: {:?} (total {:?})",
+                        t3.elapsed(),
+                        t_all.elapsed()
+                    );
+                    log_line(&crate::i18n::fill(u.mic_open, &[&name, &rate]));
+                    return;
+                }
+                Err(e) => last_err = format!("{name}: play failed: {e}"),
+            }
+        }
+    }
+    // Degraded start: no usable mic — log and run silent instead of dying.
+    log_line(&crate::i18n::fill(u.mic_none, &[&last_err]));
+}

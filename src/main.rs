@@ -1,0 +1,126 @@
+//! voice2text: dictation with a global hotkey, powered by tinyasr (Russian).
+//!
+//! A floating mic widget (egui/eframe) on the desktop shows the state
+//! (idle / recording / hotkey capture). Click the widget (or press the
+//! hotkey, Shift+Z by default) to start/stop dictation; right-click for the
+//! settings menu. Recording also stops on its own once the end-of-turn head
+//! says the speaker has finished. The final text is pasted (synthetic Ctrl+V)
+//! into the window that had focus when dictation started, and stays on the
+//! clipboard. A toggleable debug console (glass viewport, Ctrl+Shift+D)
+//! mirrors everything the app logs.
+
+// No console window when started from Explorer / a shortcut; inherited stdout
+// handles (cargo run, --selftest) still work.
+#![windows_subsystem = "windows"]
+
+mod app;
+mod asr;
+mod audio;
+mod i18n;
+mod settings;
+mod sfx;
+mod theme;
+mod ui;
+mod win32;
+
+use std::sync::mpsc;
+
+use eframe::egui_wgpu::{self, wgpu};
+use global_hotkey::GlobalHotKeyEvent;
+
+use app::{App, VoiceApp};
+use settings::Settings;
+use theme::install_fonts;
+use ui::shared::widget_options;
+use win32::{set_dpi_awareness, style_widget_window};
+
+fn main() {
+    set_dpi_awareness();
+
+    // Present through a DirectComposition visual instead of a raw HWND
+    // swapchain (wgpu DxgiFromVisual): DWM composites the surface as a
+    // visual, which keeps live resizing smooth and supports the
+    // transparent glass windows.
+    unsafe { std::env::set_var("WGPU_DX12_PRESENTATION_SYSTEM", "Visual") };
+
+    let models = asr::load_models();
+    if std::env::args().any(|a| a == "--selftest") {
+        asr::selftest(&models);
+        return;
+    }
+
+    let settings = Settings::load();
+    let host = cpal::default_host();
+    let (audio_tx, audio_rx) = mpsc::channel::<Vec<f32>>();
+    let (hotkey_tx, hotkey_rx) = mpsc::channel::<(GlobalHotKeyEvent, bool)>();
+    let (key_tx, key_rx) = mpsc::channel::<(u32, global_hotkey::hotkey::Modifiers)>();
+
+    // Force the DX12 backend: wgpu would otherwise pick Vulkan on Windows,
+    // whose resize path hangs/janks (egui #7718) and whose presentation
+    // makes the env var above a no-op. DX12 + DComp composites smoothly.
+    let mut wgpu_setup = egui_wgpu::WgpuSetupCreateNew::without_display_handle();
+    wgpu_setup.instance_descriptor.backends = wgpu::Backends::DX12;
+    let options = eframe::NativeOptions {
+        viewport: widget_options(),
+        wgpu_options: egui_wgpu::WgpuConfiguration {
+            wgpu_setup: egui_wgpu::WgpuSetup::CreateNew(wgpu_setup),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+
+    eframe::run_native(
+        "voice2text",
+        options,
+        Box::new(move |cc| {
+            // Watcher thread: blocks on the global-hotkey channel and wakes
+            // the UI thread, so hotkeys work even while the widget is hidden.
+            let ctx = cc.egui_ctx.clone();
+            std::thread::spawn(move || {
+                while let Ok(ev) = GlobalHotKeyEvent::receiver().recv() {
+                    // Snapshot the PTT flag at event time: toggling it in the
+                    // menu between press and release must not mismatch.
+                    let ptt = crate::app::PTT.load(std::sync::atomic::Ordering::Relaxed);
+                    let _ = hotkey_tx.send((ev, ptt));
+                    ctx.request_repaint();
+                }
+            });
+
+            let va = VoiceApp {
+                app: App::new(models, settings, host, audio_tx, audio_rx, hotkey_rx, key_rx),
+            };
+            install_fonts(&cc.egui_ctx);
+            let mut boxed = Box::new(va);
+            // Register the boxed App in the thread-local (stable address).
+            app::APP.with(|c| c.set(&mut boxed.app));
+            // Start with the right theme; logic() keeps it in sync afterwards.
+            theme::apply_theme(&cc.egui_ctx, app::app().theme_light);
+            style_widget_window(app::app().theme_light);
+            // The bare-glyph widget must not carry winit's undecorated
+            // shadow: its 1px non-client strip survives as a bright line
+            // along the top of the otherwise empty window.
+            if let Some(w) = cc.winit_window() {
+                use winit::platform::windows::WindowExtWindows as _;
+                w.set_undecorated_shadow(false);
+            }
+            win32::frame_changed(win32::find_window(win32::WIDGET_TITLE));
+            let a = app::app();
+            let u = i18n::ui(&a.settings.lang);
+            let (rec_hk, log_hk) = (a.rec_hotkey, a.log_hotkey);
+            // Degraded start: a hotkey already owned by another app is
+            // logged, not fatal — the widget click still toggles recording.
+            if let Err(e) = a.manager.register(rec_hk) {
+                app::log_line(&i18n::fill(u.hotkey_fail, &[&rec_hk, &e]));
+            }
+            if let Err(e) = a.manager.register(log_hk) {
+                app::log_line(&i18n::fill(u.log_hotkey_fail, &[&log_hk, &e]));
+            }
+            // Keyboard hook lives on its own pumped thread (see win32).
+            win32::start_hook_thread(win32::AppPtr(&mut boxed.app), key_tx, cc.egui_ctx.clone());
+            audio::open_mic();
+            app::log_line(&i18n::fill(u.ready, &[&rec_hk]));
+            Ok(boxed)
+        }),
+    )
+    .expect("eframe failed");
+}

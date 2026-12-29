@@ -1,0 +1,6 @@
+/target
+
+# Local snapshots and archives — not part of the source.
+/.backups/
+/models/*.gz
+*.old

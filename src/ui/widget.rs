@@ -1,0 +1,594 @@
+//! The floating mic widget: a minimal mic glyph with a soft radial halo
+//! painted into the (transparent) central panel of the root window, themed
+//! for light and dark. Recording wraps it in a red level-reactive ring,
+//! hotkey capture in an amber one. Left click toggles dictation, drag moves
+//! the window, right click opens the settings menu.
+
+use egui::epaint::{Mesh, Vertex};
+use egui::{Color32, Context, Pos2, Rect, Shape, ViewportCommand};
+
+use crate::app::{toggle_recording, App, Mode};
+use crate::ui::shared::{screen_rect_pt, set_widget_visible, widget_rect, WIDGET_PT};
+
+/// Theme-matched widget colors: glyph foreground, halo glow, recording ring
+/// and hotkey-capture ring.
+struct Palette {
+    fg: [u8; 3],
+    glow: [u8; 3],
+    rec: [u8; 3],
+    capture: [u8; 3],
+}
+
+fn palette(light: bool) -> Palette {
+    if light {
+        Palette {
+            fg: [18, 18, 20],
+            glow: [96, 104, 122],
+            rec: [206, 62, 62],
+            capture: [214, 132, 26],
+        }
+    } else {
+        Palette {
+            fg: [238, 238, 242],
+            glow: [198, 208, 232],
+            rec: [226, 88, 88],
+            capture: [255, 205, 95],
+        }
+    }
+}
+
+/// Premultiplied sRGBA (the mesh vertex format egui expects).
+fn premul(rgb: [u8; 3], a: f32) -> Color32 {
+    let a = a.clamp(0.0, 1.0);
+    Color32::from_rgba_unmultiplied(
+        (rgb[0] as f32 * a) as u8,
+        (rgb[1] as f32 * a) as u8,
+        (rgb[2] as f32 * a) as u8,
+        (a * 255.0) as u8,
+    )
+}
+
+/// Smooth radial glow as a triangle fan: four vertex rings with a quadratic
+/// alpha falloff, so the GPU interpolates the gradient without the banding
+/// concentric discs would show.
+fn halo_mesh(center: Pos2, radius: f32, glow: [u8; 3], al_max: f32) -> Mesh {
+    const SEGS: usize = 48;
+    // Ring radii (fraction of `radius`) and alphas (quadratic falloff).
+    const RADII: [f32; 4] = [0.0, 0.40, 0.72, 1.0];
+    const FALLOFF: [f32; 4] = [1.0, 0.45, 0.13, 0.0];
+    let mut mesh = Mesh {
+        texture_id: egui::TextureId::default(),
+        ..Default::default()
+    };
+    for ring in 0..RADII.len() {
+        let col = premul(glow, al_max * FALLOFF[ring]);
+        let rr = radius * RADII[ring];
+        if ring == 0 {
+            mesh.vertices.push(Vertex {
+                pos: center,
+                color: col,
+                uv: Pos2::ZERO,
+            });
+            continue;
+        }
+        for i in 0..SEGS {
+            let ang = std::f32::consts::TAU * i as f32 / SEGS as f32;
+            mesh.vertices.push(Vertex {
+                pos: center + egui::vec2(ang.cos(), ang.sin()) * rr,
+                color: col,
+                uv: Pos2::ZERO,
+            });
+        }
+    }
+    // Index the rings: center fan first, then quad strips between neighbours.
+    let base = [0usize, 1, 1 + SEGS, 1 + 2 * SEGS];
+    for k in 0..3 {
+        let (b0, b1) = (base[k], base[k + 1]);
+        for i in 0..SEGS {
+            let n = (i + 1) % SEGS;
+            if k == 0 {
+                mesh.indices
+                    .extend([0, (b1 + i) as u32, (b1 + n) as u32]);
+            } else {
+                mesh.indices.extend([
+                    (b0 + i) as u32,
+                    (b0 + n) as u32,
+                    (b1 + n) as u32,
+                ]);
+                mesh.indices
+                    .extend([(b0 + i) as u32, (b1 + n) as u32, (b1 + i) as u32]);
+            }
+        }
+    }
+    mesh
+}
+
+/// The resting top-left of the widget window in screen points: the saved
+/// drag position. None before the first drag — callers then fall back to
+/// the live window rect. Using the saved spot (instead of the live rect)
+/// keeps the spawn/collapse geometry correct even when an animation is
+/// interrupted mid-slide.
+fn rest_pos(a: &App) -> Option<egui::Pos2> {
+    let (Some(x), Some(y)) = (a.settings.overlay_x, a.settings.overlay_y) else {
+        return None;
+    };
+    Some(egui::pos2(x as f32, y as f32))
+}
+
+pub fn draw_widget(a: &mut App, ctx: &Context, ui: &mut egui::Ui) {
+    let available = ui.available_size();
+    let (response, painter) = ui.allocate_painter(available, egui::Sense::click_and_drag());
+
+    let center = response.rect.center();
+    let radius = (available.x.min(available.y) / 2.0) - 3.0;
+    let p = palette(a.theme_light);
+    // Spawn animation: ~550 ms after (re)show. Fade uses smoothstep (no
+    // velocity kick at either end); scale uses ease-out-back with a gentle
+    // overshoot, starting clearly small, so the widget visibly unfolds.
+    // A grab during the animation wins: stop moving the window — and put
+    // it back on its resting spot first, or the (persisted) drop position
+    // keeps the mid-slide offset.
+    if a.spawn_at.is_some() && response.is_pointer_button_down_on() {
+        if let Some(base) = a.spawn_base {
+            ctx.send_viewport_cmd(ViewportCommand::OuterPosition(base));
+        }
+        a.spawn_at = None;
+        a.spawn_base = None;
+    }
+    let (fade, pop) = match a.spawn_at {
+        Some(t0) => {
+            // Lead offset: the window becomes visible ~150 ms after the
+            // hotkey/tray click, so the curve must stay at zero until then,
+            // otherwise most of the pop is over before the first frame.
+            let k = ((t0.elapsed().as_secs_f32() - 0.12) / 0.6).clamp(0.0, 1.0);
+            // Slide-in: while the spawn runs, the window itself eases up
+            // from 30 pt below its resting spot. The base is either handed
+            // over by the collapse animation (the spot it started from) or
+            // captured once after spawn_arm frames, so the placement command
+            // (first frame) has already landed and the slide starts from the
+            // real spot.
+            if let Some(outer) = ctx.input(|i| i.viewport().outer_rect) {
+                if a.spawn_base.is_none() {
+                    match rest_pos(a) {
+                        Some(p) => a.spawn_base = Some(p),
+                        None => {
+                            if a.spawn_arm > 0 {
+                                a.spawn_arm -= 1;
+                            } else {
+                                a.spawn_base = Some(outer.min);
+                            }
+                        }
+                    }
+                }
+                if let Some(base) = a.spawn_base {
+                    let e = k * k * (3.0 - 2.0 * k); // smoothstep, same as fade
+                    ctx.send_viewport_cmd(ViewportCommand::OuterPosition(egui::pos2(
+                        base.x,
+                        base.y + 30.0 * (1.0 - e),
+                    )));
+                }
+            }
+            if k >= 1.0 {
+                a.spawn_at = None;
+                a.spawn_base = None;
+                (1.0, 1.0)
+            } else {
+                let s = k * k * (3.0 - 2.0 * k); // smoothstep fade
+                // Slow-in scale plus a soft bounce at the end. Ease-out-back
+                // front-loaded the pop into the first frames, which read as
+                // an instant appearance.
+                let over = ((k - 0.75) / 0.25).clamp(0.0, 1.0);
+                let bump = (over * std::f32::consts::PI).sin();
+                // sin^2 envelope: zero slope at both ends of the bump, so the
+                // scale curve stays C1-continuous into and out of the bounce.
+                (s, s * (1.0 + 0.07 * bump * bump))
+            }
+        }
+        // Collapse-to-tray animation: mirror of the spawn but faster (~350 ms,
+        // no lead) and reversed — the disc shrinks and fades while the window
+        // slides back down 30 pt; on the last frame the window hides.
+        None => match a.collapse_at {
+            Some(t0) => {
+                let k = (t0.elapsed().as_secs_f32() / 0.35).clamp(0.0, 1.0);
+                let s = k * k * (3.0 - 2.0 * k); // smoothstep, same as the fade
+                if a.collapse_base.is_none() {
+                    match rest_pos(a) {
+                        Some(p) => a.collapse_base = Some(p),
+                        None => {
+                            if let Some(outer) = ctx.input(|i| i.viewport().outer_rect) {
+                                a.collapse_base = Some(outer.min);
+                            }
+                        }
+                    }
+                }
+                if let Some(base) = a.collapse_base {
+                    ctx.send_viewport_cmd(ViewportCommand::OuterPosition(egui::pos2(
+                        base.x,
+                        base.y + 30.0 * s,
+                    )));
+                }
+                if k >= 1.0 {
+                    // Hand the resting spot (collapse_base was captured at
+                    // collapse start, before the slide) to the next spawn:
+                    // the window hides 30 pt lower, and the spawn then eases
+                    // up from exactly that hidden spot to the true resting
+                    // one — no end-of-animation jump, no per-cycle drift.
+                    if let Some(base) = a.collapse_base {
+                        a.spawn_base = Some(base);
+                    }
+                    a.collapse_at = None;
+                    a.collapse_base = None;
+                    set_widget_visible(ctx, false);
+                    (0.0, 0.0)
+                } else {
+                    // pop = 1 - s keeps sc = 0.35 + 0.65 * pop inside the
+                    // same 1.0 -> 0.35 range the spawn scale uses.
+                    (1.0 - s, 1.0 - s)
+                }
+            }
+            None => (1.0, 1.0),
+        },
+    };
+    let sc = 0.35 + 0.65 * pop;
+    let radius = radius * sc;
+    // Frame time first: the smooths below are dt-based so their speed does
+    // not depend on the repaint cadence (16 ms while animating, 66 ms pulse).
+    let now = std::time::Instant::now();
+    let dt = now.saturating_duration_since(a.frame_at).as_secs_f32().min(0.1);
+    a.frame_at = now;
+    // The recording ring fades in/out over ~200 ms instead of popping.
+    let rec_target = if a.mode() == Mode::Recording { 1.0 } else { 0.0 };
+    a.rec_fade += (rec_target - a.rec_fade) * (1.0 - (-dt * 8.0).exp());
+    if (a.rec_fade - rec_target).abs() < 0.005 {
+        a.rec_fade = rec_target;
+    }
+    // Smoothed mic level: organic ring width and disc breathing instead of
+    // per-frame jitter.
+    a.lvl_smooth += (a.level - a.lvl_smooth) * (1.0 - (-dt * 16.0).exp());
+    // Sonar phase advances with the voice level: louder speech races the
+    // waves outward, pauses let them creep.
+    a.ripple_ph += dt * (0.45 + 1.30 * a.lvl_smooth);
+    let c32 = |rgb: [u8; 3], alpha: f32| premul(rgb, alpha * fade);
+    // Shared breathing phase for the recording animation (ring alpha, disc
+    // rim glow), so all recording cues pulse in sync.
+    let breath = 0.5 + 0.5 * ((a.pulse as f32) * 0.2).sin();
+    let recording = a.mode() == Mode::Recording;
+    // The disc breathes slightly with the voice while recording.
+    let disc_r = radius * 0.60 * (if recording { 1.0 + 0.05 * a.lvl_smooth } else { 1.0 });
+
+    // Rounded-square tile (the widget's plate): fills the window like a menu
+    // card, themed per surface, with a hairline rim; the glyph floats on top
+    // and a faint halo glows behind for depth.
+    {
+        let hovered = response.hovered();
+        let (plate, rim) = if a.theme_light {
+            (
+                Color32::from_rgba_unmultiplied(252, 252, 255, 162),
+                Color32::from_rgba_unmultiplied(255, 255, 255, 210),
+            )
+        } else {
+            (
+                Color32::from_rgba_unmultiplied(46, 50, 64, 162),
+                Color32::from_rgba_unmultiplied(255, 255, 255, 30),
+            )
+        };
+        let pa = (plate.a() as f32 * if hovered { 1.07 } else { 1.0 }).min(255.0) as u8;
+        // The plate and rim join the spawn/collapse fade: without it the
+        // opaque tile pops in / cuts out while only the glyph faded.
+        let plate = Color32::from_rgba_unmultiplied(
+            plate.r(),
+            plate.g(),
+            plate.b(),
+            (pa as f32 * fade) as u8,
+        );
+        let rim = Color32::from_rgba_unmultiplied(
+            rim.r(),
+            rim.g(),
+            rim.b(),
+            (rim.a() as f32 * fade) as u8,
+        );
+        let halo_al = (if a.theme_light { 0.12 } else { 0.22 })
+            + if recording { 0.15 * a.lvl_smooth } else { 0.0 };
+        // Fades to zero inside the window bounds (76pt, radius*1.0 < 38) so
+        // the glow never clips against the window edge as a faint square.
+        painter.add(Shape::Mesh(std::sync::Arc::new(halo_mesh(
+            center,
+            radius,
+            p.glow,
+            halo_al * fade,
+        ))));
+        let tile = Rect::from_center_size(center, response.rect.size() * sc).shrink(1.5);
+        let cr = egui::CornerRadius::same(crate::ui::shared::CARD_RADIUS);
+        painter.rect_filled(tile, cr, plate);
+        painter.rect_stroke(tile, cr, egui::Stroke::new(1.0, rim), egui::StrokeKind::Inside);
+        // Clearly visible round face for the mic glyph inside the tile: a
+        // bright disc in light theme, a lifted slate circle in dark.
+        let (disc, mut disc_rim) = if a.theme_light {
+            (
+                Color32::from_rgba_unmultiplied(255, 255, 255, 235),
+                Color32::from_rgba_unmultiplied(206, 210, 222, 170),
+            )
+        } else {
+            (
+                Color32::from_rgba_unmultiplied(74, 80, 102, 235),
+                Color32::from_rgba_unmultiplied(255, 255, 255, 36),
+            )
+        };
+        // While recording (and fading out) the disc rim breathes with the
+        // ring colour, tying the whole widget into one pulse.
+        if a.rec_fade > 0.02 {
+            disc_rim = c32(p.rec, (0.45 + 0.45 * breath) * a.rec_fade);
+        }
+        painter.circle_filled(center, disc_r, disc);
+        painter.circle_stroke(center, disc_r, egui::Stroke::new(1.0, disc_rim));
+    }
+
+    // Accent ring: red while recording (width follows the mic level, alpha
+    // pulses), amber while binding a hotkey.
+    if a.mode() != Mode::Idle || a.rec_fade > 0.02 {
+        let (rgb, al) = if a.mode() == Mode::Capture {
+            (p.capture, 1.0)
+        } else {
+            (p.rec, (0.55 + 0.45 * breath) * a.rec_fade)
+        };
+        let rr = disc_r;
+        let lw = 2.0 + a.lvl_smooth.clamp(0.0, 1.0) * 5.0;
+        painter.circle_stroke(center, rr, egui::Stroke::new(lw, c32(rgb, al)));
+        if a.rec_fade > 0.02 {
+            // Sonar ripples: three phase-offset rings expanding outward with
+            // ease-out deceleration, thinning and fading as they travel; each
+            // ripple gets a soft glow pass under a crisp one. Light theme:
+            // vivid red pops on the milky tile; dark theme: pale rose glows
+            // on the slate disc.
+            let ripple = if a.theme_light {
+                [224, 74, 74]
+            } else {
+                [255, 186, 186]
+            };
+            for i in 0..4u32 {
+                let ph = (a.ripple_ph + i as f32 / 4.0) % 1.0;
+                let e = 1.0 - (1.0 - ph) * (1.0 - ph); // ease-out expansion
+                let fade = (1.0 - e) * (1.0 - e) * a.rec_fade;
+                // Travel from just outside the ring to the widget window
+                // edge (radius + margin), where the wave fades out.
+                let wr = rr + 1.0 + e * (radius + 3.0 - rr);
+                let lw = 2.4 - 1.5 * e; // thinner as the wave travels
+                painter.circle_stroke(
+                    center,
+                    wr,
+                    egui::Stroke::new(lw + 2.5, c32(ripple, 0.30 * fade)),
+                );
+                painter.circle_stroke(
+                    center,
+                    wr,
+                    egui::Stroke::new(lw, c32(ripple, 0.90 * fade)),
+                );
+            }
+        }
+    }
+
+    // Mic glyph: capsule + U-cradle + stem + base, clean rounded strokes.
+    {
+        let bw = radius * 0.30;
+        let bh = radius * 0.50;
+        let top = center.y - bh * 0.72;
+        let capsule = Rect::from_min_max(
+            Pos2::new(center.x - bw / 2.0, top),
+            Pos2::new(center.x + bw / 2.0, top + bh),
+        );
+        painter.rect_filled(
+            capsule,
+            egui::CornerRadius::same((bw * 0.5) as u8),
+            c32(p.fg, 1.0),
+        );
+        // U-cradle: partial arc approximated by a polyline (24 segments read
+        // as smooth at this width).
+        let cr = bh * 0.42;
+        let cc = Pos2::new(center.x, top + bh - cr * 0.15);
+        let mut pts = Vec::with_capacity(25);
+        for i in 0..=24u32 {
+            let ang = (20.0 + 140.0 * i as f32 / 24.0).to_radians();
+            pts.push(cc + egui::vec2(cr * ang.cos(), cr * ang.sin()));
+        }
+        painter.add(egui::epaint::PathShape::line(
+            pts,
+            egui::Stroke::new(2.0, c32(p.fg, 1.0)),
+        ));
+        let stem_top = cc.y + cr * 0.95;
+        painter.line_segment(
+            [
+                Pos2::new(center.x, stem_top),
+                Pos2::new(center.x, stem_top + radius * 0.13),
+            ],
+            egui::Stroke::new(2.0, c32(p.fg, 1.0)),
+        );
+        painter.line_segment(
+            [
+                Pos2::new(center.x - radius * 0.18, stem_top + radius * 0.13),
+                Pos2::new(center.x + radius * 0.18, stem_top + radius * 0.13),
+            ],
+            egui::Stroke::new(2.0, c32(p.fg, 1.0)),
+        );
+    }
+
+    // Capture preview text under the glyph. It stays visible for a moment
+    // after a successful capture (the mode is already back to Idle), so the
+    // user sees what was bound.
+    let preview_live = a.mode() == Mode::Capture
+        || a.preview_until.is_some_and(|t| std::time::Instant::now() < t);
+    if preview_live {
+        let label = if a.capture_preview.is_empty() {
+            crate::i18n::ui(&a.settings.lang).press_key
+        } else {
+            a.capture_preview.as_str()
+        };
+        painter.text(
+            Pos2::new(center.x, center.y + radius * 0.80),
+            egui::Align2::CENTER_CENTER,
+            label,
+            egui::FontId::proportional(10.0),
+            c32(p.fg, 1.0),
+        );
+    }
+
+    // ---- interaction ----
+    if response.is_pointer_button_down_on() {
+        // Any press starts a fresh gesture: a stale drag flag from the
+        // previous one must not swallow this click (right-click menu).
+        if a.drag_prev.is_none() {
+            a.drag_moved = false;
+        }
+        // Only the primary button drags the window (and closes the menu);
+        // a right-click StartDrag would swallow `secondary_clicked`.
+        let primary = ctx.input(|i| {
+            i.pointer.button_down(egui::PointerButton::Primary)
+        });
+        if primary {
+            if a.menu_open {
+                a.menu_open = false;
+            }
+            ctx.send_viewport_cmd(ViewportCommand::StartDrag);
+            // OS drag moves the window under a stationary pointer, so egui's
+            // dragged() never fires: watch the window rect for movement
+            // instead. The first held frame arms the watch; any real
+            // movement marks the release as a drag.
+            if let Some(r) = ctx.input(|i| i.viewport().outer_rect) {
+                // Any real movement marks the release as a drag.
+                if let Some(prev) = a.drag_prev
+                    && (r.min - prev).length() > 0.5
+                {
+                    a.drag_moved = true;
+                }
+                a.drag_prev = Some(r.min);
+            }
+        }
+    } else if a.drag_prev.is_some() && a.drag_moved {
+        // Release after a real drag: persist the drop spot so the saved
+        // position survives collapses and drives the spawn/collapse
+        // geometry (the drag_stopped event alone never fires under OS drag).
+        if let Some(r) = ctx.input(|i| i.viewport().outer_rect) {
+            a.settings.overlay_x = Some((r.center().x - WIDGET_PT / 2.0).round() as i32);
+            a.settings.overlay_y = Some((r.center().y - WIDGET_PT / 2.0).round() as i32);
+            a.settings.save();
+        }
+    }
+    if a.drag_prev.is_some() && !response.is_pointer_button_down_on() {
+        a.drag_prev = None;
+    }
+    if response.dragged() {
+        a.drag_moved = true;
+    }
+    if response.drag_stopped() {
+        // Persist wherever the user dropped the widget (virtual top-left
+        // of the full-size disc, so the saved spot survives collapses).
+        if let Some(r) = ctx.input(|i| i.viewport().outer_rect) {
+            a.settings.overlay_x = Some((r.center().x - WIDGET_PT / 2.0).round() as i32);
+            a.settings.overlay_y = Some((r.center().y - WIDGET_PT / 2.0).round() as i32);
+            a.settings.save();
+        }
+    }
+    if response.clicked() && !a.drag_moved {
+        toggle_recording();
+    }
+    // Like the left click: a drag that moved the window must not count as
+    // a menu toggle.
+    if response.secondary_clicked() && !a.drag_moved {
+        a.menu_open = !a.menu_open;
+        if a.menu_open {
+            a.menu_at = Some(std::time::Instant::now());
+            a.menu_base = None;
+            a.menu_arm = 1;
+        }
+        // Idle widget renders no frames; without a repaint the menu
+        // viewport would never appear.
+        ctx.request_repaint();
+    }
+    // A widget gesture dismisses the hint for this run.
+    if !a.hint_done && (response.clicked() || response.secondary_clicked()) {
+        a.hint_done = true;
+        crate::ui::shared::set_hint_visible(ctx, false);
+    }
+}
+
+/// Gesture hint: a small glass tooltip beside the widget explaining the
+/// gestures. Shown at every launch (after the welcome toast), dismissed by
+/// the first widget click or after 5 s.
+pub fn draw_hint(a: &mut App, ctx: &Context) {
+    if a.hint_done || a.welcome_at.is_some() {
+        return;
+    }
+    if !a.settings.hint_enabled {
+        // Toggle switched off while the tooltip was up: hide the window.
+        if crate::win32::glass_window_exists("v2t_hint") {
+            crate::ui::shared::set_hint_visible(ctx, false);
+        }
+        return;
+    }
+    let t0 = *a.hint_at.get_or_insert_with(std::time::Instant::now);
+    if t0.elapsed().as_secs_f32() > 5.0 {
+        a.hint_done = true;
+        crate::ui::shared::set_hint_visible(ctx, false);
+        return;
+    }
+    let wr = widget_rect(ctx);
+    // Whole-virtual-desktop rect in points (multi-monitor safe: a single
+    // monitor's size would misplace the hint on a second screen).
+    let screen = screen_rect_pt(ctx);
+    let (w, h) = (200.0, 34.0);
+    let x = if wr.max.x + 8.0 + w <= screen.max.x {
+        wr.max.x + 8.0
+    } else {
+        (wr.min.x - 8.0 - w).max(screen.min.x + 4.0)
+    };
+    let y = (wr.center().y - h / 2.0).clamp(screen.min.y + 4.0, screen.max.y - h - 4.0);
+    let mut builder = egui::ViewportBuilder::default()
+        .with_title("v2t_hint")
+        .with_decorations(false)
+        .with_transparent(true)
+        .with_always_on_top()
+        .with_taskbar(false)
+        .with_inner_size(egui::vec2(w, h))
+        .with_resizable(false);
+    if !crate::win32::glass_window_exists("v2t_hint") {
+        builder = builder.with_position(Pos2::new(x, y));
+    }
+    let light = a.theme_light;
+    ctx.show_viewport_immediate(
+        egui::ViewportId::from_hash_of("v2t_hint"),
+        builder,
+        |ui, _| {
+            let (fill, stroke, fg) = if light {
+                (
+                    Color32::from_rgba_unmultiplied(250, 250, 252, 235),
+                    Color32::from_rgba_unmultiplied(255, 255, 255, 200),
+                    Color32::from_rgb(30, 30, 34),
+                )
+            } else {
+                (
+                    Color32::from_rgba_unmultiplied(26, 28, 36, 235),
+                    Color32::from_rgba_unmultiplied(255, 255, 255, 26),
+                    Color32::from_rgb(235, 235, 240),
+                )
+            };
+            egui::CentralPanel::default()
+                .frame(
+                    egui::Frame::new()
+                        .fill(fill)
+                        .stroke(egui::Stroke::new(1.0, stroke))
+                        .inner_margin(egui::Margin::same(6))
+                        .corner_radius(egui::CornerRadius::ZERO),
+                )
+                .show(ui, |ui| {
+                    ui.centered_and_justified(|ui| {
+                        ui.label(
+                            egui::RichText::new(crate::i18n::ui(&a.settings.lang).gesture_hint)
+                                .color(fg)
+                                .size(12.0),
+                        );
+                    });
+                });
+        },
+    );
+    // The idle widget renders no frames; keep the hint timer alive.
+    ctx.request_repaint();
+}

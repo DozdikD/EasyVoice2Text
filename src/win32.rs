@@ -1,0 +1,970 @@
+//! Win32 plumbing: glass window chrome (LWA_ALPHA, DWM corners/dark mode),
+//! the mic icon, the tray icon, the low-level keyboard hook thread, synthetic
+//! Ctrl+V paste and the hotkey-capture key mapping.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::sync::mpsc;
+use std::sync::Mutex;
+
+use eframe::egui::Context;
+use global_hotkey::hotkey::{Code, Modifiers};
+
+use windows_sys::Win32::Foundation::{GetLastError, HWND, LPARAM, LRESULT, SetLastError, WPARAM};
+use windows_sys::Win32::Graphics::Dwm::{
+    DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_SYSTEMBACKDROP_TYPE,
+    DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE,
+};
+use windows_sys::Win32::Graphics::Gdi::{
+    CreateDIBSection, DeleteObject, GetDC, GetStockObject, ReleaseDC, BITMAPINFO,
+    BITMAPINFOHEADER, BLACK_BRUSH, DIB_RGB_COLORS, RGBQUAD,
+};
+use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::UI::HiDpi::{
+    SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP,
+    VK_CONTROL, VK_V,
+};
+use windows_sys::Win32::UI::Shell::{NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, Shell_NotifyIconW, NOTIFYICONDATAW};
+use windows_sys::Win32::UI::WindowsAndMessaging::*;
+
+use crate::app::{app, Mode};
+
+/// Window titles of the viewports (shared with the window lookups).
+pub const WIDGET_TITLE: &str = "voice2text";
+pub const MENU_TITLE: &str = "voice2text — настройки";
+pub const BUBBLE_TITLE: &str = "voice2text — текст";
+pub const LOG_TITLE: &str = "voice2text — отладка";
+
+/// Per-monitor DPI awareness so egui/winit get physical-pixel geometry.
+pub fn set_dpi_awareness() {
+    unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+}
+
+fn widestr(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+// ---------------------------------------------------------------------------
+// Paste / focus helpers
+// ---------------------------------------------------------------------------
+
+/// Send Ctrl+V to the focused window, so the recognized text lands directly
+/// in its input field (OpenCode prompt, browser, editor — anywhere).
+/// Returns the number of input events injected (0 = SendInput failed).
+pub fn send_ctrl_v() -> u32 {
+    unsafe {
+        let key = |vk: u16, flags: u32| INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: vk,
+                    wScan: 0,
+                    dwFlags: flags,
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        };
+        let inputs = [
+            key(VK_CONTROL, 0),
+            key(VK_V, 0),
+            key(VK_V, KEYEVENTF_KEYUP),
+            key(VK_CONTROL, KEYEVENTF_KEYUP),
+        ];
+        SendInput(
+            inputs.len() as u32,
+            inputs.as_ptr(),
+            std::mem::size_of::<INPUT>() as i32,
+        )
+    }
+}
+
+/// Handle of the window that currently has the keyboard focus (0 = none).
+pub fn foreground_hwnd() -> usize {
+    unsafe { GetForegroundWindow() as usize }
+}
+
+/// True if `hwnd` belongs to this process (widget, menu, log window).
+pub fn own_hwnd(hwnd: usize) -> bool {
+    let mut pid = 0u32;
+    unsafe { GetWindowThreadProcessId(hwnd as HWND, &mut pid) != 0 && pid == std::process::id() }
+}
+
+/// Force `hwnd` to the foreground. Attach the input threads first (standard
+/// Win32 trick). Returns true on success.
+pub fn set_foreground(hwnd: usize) -> bool {
+    use windows_sys::Win32::Foundation::{FALSE, TRUE};
+    use windows_sys::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+    unsafe {
+        if hwnd == 0 {
+            return false;
+        }
+        let fg = GetForegroundWindow();
+        if fg as usize == hwnd {
+            return true;
+        }
+        let my_tid = GetCurrentThreadId();
+        let fg_tid = GetWindowThreadProcessId(fg, std::ptr::null_mut());
+        let attached = fg_tid != 0 && fg_tid != my_tid;
+        if attached {
+            AttachThreadInput(my_tid, fg_tid, TRUE);
+        }
+        let ok = SetForegroundWindow(hwnd as HWND);
+        if attached {
+            AttachThreadInput(my_tid, fg_tid, FALSE);
+        }
+        ok != FALSE
+    }
+}
+
+/// Title of the focused window (diagnostics: where Ctrl+V actually lands).
+pub fn foreground_title() -> String {
+    unsafe {
+        let hwnd = GetForegroundWindow();
+        if hwnd.is_null() {
+            return "<none>".to_string();
+        }
+        let len = GetWindowTextLengthW(hwnd);
+        let mut buf = vec![0u16; (len + 1) as usize];
+        let n = GetWindowTextW(hwnd, buf.as_mut_ptr(), (len + 1) as i32);
+        if n <= 0 {
+            return "<untitled>".to_string();
+        }
+        String::from_utf16_lossy(&buf[..n as usize])
+    }
+}
+
+/// Whether Windows is in light mode (per-app theme preference).
+pub fn os_light_theme() -> bool {
+    use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
+    let path = widestr("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize");
+    let name = widestr("AppsUseLightTheme");
+    let mut val: u32 = 0;
+    let mut size = std::mem::size_of::<u32>() as u32;
+    let ok = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            path.as_ptr(),
+            name.as_ptr(),
+            RRF_RT_REG_DWORD,
+            std::ptr::null_mut(),
+            &mut val as *mut u32 as *mut _,
+            &mut size,
+        )
+    };
+    ok == 0 && val != 0
+}
+
+// ---------------------------------------------------------------------------
+// Glass window chrome
+// ---------------------------------------------------------------------------
+
+/// Win11 chrome: square window corners + a dark title bar matching the
+/// theme. The glass cards round themselves (egui); DWM's own corner rounding
+/// showed through the transparent surface as a stray arc around the card.
+fn apply_dwm(hwnd: usize, dark: bool) {
+    let h = hwnd as HWND;
+    let corner: i32 = 1; // DWMWCP_DONOT_ROUND
+    let d: i32 = dark as i32;
+    unsafe {
+        DwmSetWindowAttribute(
+            h,
+            DWMWA_WINDOW_CORNER_PREFERENCE as u32,
+            &corner as *const i32 as *const _,
+            std::mem::size_of::<i32>() as u32,
+        );
+        DwmSetWindowAttribute(
+            h,
+            DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
+            &d as *const i32 as *const _,
+            std::mem::size_of::<i32>() as u32,
+        );
+    }
+}
+
+/// Original window procs of the subclassed glass windows (HWND -> WNDPROC),
+/// so the NCCALCSIZE hook can chain every other message back to winit.
+static ORIG_PROCS: Mutex<Option<HashMap<usize, WNDPROC>>> = Mutex::new(None);
+
+/// Window proc that cancels winit's undecorated-shadow client-area tweak.
+///
+/// winit insets the client rect by 1 px on the top and bottom in
+/// WM_NCCALCSIZE to make room for the borderless drop shadow, which leaves a
+/// 1 px non-client strip along the top edge — the stray outline that shows up
+/// around the glass card. The hook lets winit handle the message, then puts
+/// the client rect back the way it arrived, so the egui surface runs flush to
+/// the window edge on every side.
+unsafe extern "system" fn glass_subclass_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    unsafe {
+        let nccalc = msg == WM_NCCALCSIZE && wparam == 1;
+        let before = if nccalc {
+            let p = &*(lparam as *const NCCALCSIZE_PARAMS);
+            Some(p.rgrc[0])
+        } else {
+            None
+        };
+        let orig = ORIG_PROCS
+            .lock()
+            .unwrap()
+            .as_ref()
+            .and_then(|m| m.get(&(hwnd as usize)))
+            .copied();
+        let result = match orig {
+            Some(Some(p)) => CallWindowProcW(Some(p), hwnd, msg, wparam, lparam),
+            _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+        };
+        if let Some(before) = before {
+            let p = &mut *(lparam as *mut NCCALCSIZE_PARAMS);
+            p.rgrc[0].top = before.top;
+            p.rgrc[0].bottom = before.bottom;
+        }
+        result
+    }
+}
+
+/// Subclass a glass window once and re-fire the frame calculation so the
+/// hook takes effect on the already-created window. Idempotence is decided
+/// by the CURRENT wndproc, not by a stale map entry: Windows recycles HWND
+/// values, and a recycled handle carries winit's fresh wndproc — skipping
+/// on `contains_key` would silently drop the NCCALCSIZE hook.
+fn subclass_glass_window(h: HWND) {
+    let my_proc = glass_subclass_proc as *const () as isize;
+    if unsafe { GetWindowLongPtrW(h, GWL_WNDPROC) } == my_proc {
+        return;
+    }
+    let key = h as usize;
+    let mut guard = ORIG_PROCS.lock().unwrap();
+    let map = guard.get_or_insert_with(HashMap::new);
+    let orig = unsafe { SetWindowLongPtrW(h, GWL_WNDPROC, my_proc) };
+    map.insert(key, unsafe { std::mem::transmute::<isize, WNDPROC>(orig) });
+    drop(guard);
+    frame_changed(key);
+}
+
+/// Win11 chrome for a glass viewport window: square corners (the glass card
+/// rounds itself), no DWM border, theme-matched dark mode, and layered-window
+/// LWA_ALPHA transparency. The alpha dims the whole window; the egui surface
+/// paints the glass tint on top.
+fn style_glass_window(title: &str, light: bool, alpha: u8) {
+    let wtitle = widestr(title);
+    unsafe {
+        let h = FindWindowW(std::ptr::null(), wtitle.as_ptr());
+        if h.is_null() {
+            return;
+        }
+        let dark = !light;
+        apply_dwm(h as usize, dark);
+        // No DWM border: on a transparent surface the default border reads
+        // as a stray grey outline running around the glass card, separate
+        // from the card's own rounded stroke.
+        let color_none: i32 = -2; // DWMWA_COLOR_NONE (0xFFFFFFFE)
+        DwmSetWindowAttribute(
+            h,
+            DWMWA_BORDER_COLOR as u32,
+            &color_none as *const i32 as *const _,
+            std::mem::size_of::<i32>() as u32,
+        );
+        let ex = GetWindowLongPtrW(h, GWL_EXSTYLE) as i32;
+        if ex & WS_EX_LAYERED as i32 == 0 {
+            SetWindowLongPtrW(h, GWL_EXSTYLE, (ex | WS_EX_LAYERED as i32) as isize);
+        }
+        SetLayeredWindowAttributes(h, 0, alpha, LWA_ALPHA);
+        subclass_glass_window(h);
+    }
+}
+
+/// Whether a glass viewport window with this title currently exists. Used to
+/// anchor a window next to the widget only on the frame it is created.
+pub fn glass_window_exists(title: &str) -> bool {
+    find_window(title) != 0
+}
+
+/// Find a top-level window by title (0 = none).
+pub fn find_window(title: &str) -> usize {
+    let wtitle = widestr(title);
+    unsafe { FindWindowW(std::ptr::null(), wtitle.as_ptr()) as usize }
+}
+
+/// Restyle a glass window only when a new window appears or the theme
+/// flips: calling the DWM attribute stack every frame made the backdrop
+/// flicker (worst on the light theme, where the milky tint exposes the
+/// churn). Tracks the HWND so a recreated window gets styled again.
+pub fn style_glass_once(
+    title: &str,
+    light: bool,
+    alpha: u8,
+    styled: &mut Option<(bool, usize)>,
+) {
+    let h = find_window(title);
+    if h == 0 {
+        // Window closed: drop the cache so a recreated window (possibly
+        // reusing the same HWND value) is styled from scratch.
+        *styled = None;
+        return;
+    }
+    if styled.is_some_and(|(l, wh)| l == light && wh == h) {
+        return;
+    }
+    style_glass_window(title, light, alpha);
+    *styled = Some((light, h));
+}
+
+/// Win11 chrome for the root (widget) window. Fully transparent backdrop:
+/// the widget draws a themed plate with a halo and no tile, so the window
+/// must contribute nothing behind it. Full window alpha — the see-through
+/// comes from the egui surface itself, not from a global dim.
+/// AUTO backdrop paints a light Mica tile behind the transparent surface,
+/// so pin it to NONE; also erase the winit class brush for the same reason.
+pub fn style_widget_window(light: bool) {
+    style_glass_window(WIDGET_TITLE, light, 255);
+    let wtitle = widestr(WIDGET_TITLE);
+    unsafe {
+        let h = FindWindowW(std::ptr::null(), wtitle.as_ptr());
+        if !h.is_null() {
+            let none: i32 = 1; // DWMSBT_NONE
+            DwmSetWindowAttribute(
+                h as HWND,
+                DWMWA_SYSTEMBACKDROP_TYPE as u32,
+                &none as *const i32 as *const _,
+                std::mem::size_of::<i32>() as u32,
+            );
+            // The GDI redirection surface under the DComp visual would
+            // composite as an opaque tile. Black counts as transparent on a
+            // blur-behind window (winit enables it for transparent windows),
+            // so the desktop shows through wherever the egui surface is
+            // empty. A colorkey erase hides the tile too but leaves the
+            // window click-transparent, which it must not be.
+            SetClassLongPtrW(h, GCLP_HBRBACKGROUND, GetStockObject(BLACK_BRUSH) as isize);
+        }
+    }
+}
+
+/// Force DWM to recompute the frame of a window (e.g. after turning off
+/// winit's undecorated shadow, whose 1px strip survives until the frame is
+/// recomputed).
+pub fn frame_changed(hwnd: usize) {
+    unsafe {
+        SetWindowPos(
+            hwnd as HWND,
+            std::ptr::null_mut(),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+        );
+    }
+}
+
+/// Virtual screen bounds (all monitors combined) in physical pixels:
+/// `(x, y, w, h)`. Viewport rects are global virtual-screen coordinates,
+/// so clamps must use these, not a single monitor's size.
+pub fn virtual_screen_px() -> (i32, i32, i32, i32) {
+    unsafe {
+        (
+            GetSystemMetrics(SM_XVIRTUALSCREEN),
+            GetSystemMetrics(SM_YVIRTUALSCREEN),
+            GetSystemMetrics(SM_CXVIRTUALSCREEN),
+            GetSystemMetrics(SM_CYVIRTUALSCREEN),
+        )
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Hotkey-capture key mapping
+// ---------------------------------------------------------------------------
+
+pub fn vk_to_code(vk: u32) -> Option<Code> {
+    Some(match vk {
+        0x20 => Code::Space,
+        0x0D => Code::Enter,
+        0x09 => Code::Tab,
+        0x1B => Code::Escape,
+        0x08 => Code::Backspace,
+        0x2D => Code::Insert,
+        0x2E => Code::Delete,
+        0x24 => Code::Home,
+        0x23 => Code::End,
+        0x21 => Code::PageUp,
+        0x22 => Code::PageDown,
+        0x25 => Code::ArrowLeft,
+        0x26 => Code::ArrowUp,
+        0x27 => Code::ArrowRight,
+        0x28 => Code::ArrowDown,
+        0x2C => Code::PrintScreen,
+        0xDE => Code::Quote,
+        0xC0 => Code::Backquote,
+        0xDB => Code::BracketLeft,
+        0xDD => Code::BracketRight,
+        0xDC => Code::Backslash,
+        0xBA => Code::Semicolon,
+        0xBC => Code::Comma,
+        0xBD => Code::Minus,
+        0xBB => Code::Equal,
+        0xBE => Code::Period,
+        0xBF => Code::Slash,
+        k @ 0x41..=0x5A => match k - 0x41 {
+            0 => Code::KeyA,
+            1 => Code::KeyB,
+            2 => Code::KeyC,
+            3 => Code::KeyD,
+            4 => Code::KeyE,
+            5 => Code::KeyF,
+            6 => Code::KeyG,
+            7 => Code::KeyH,
+            8 => Code::KeyI,
+            9 => Code::KeyJ,
+            10 => Code::KeyK,
+            11 => Code::KeyL,
+            12 => Code::KeyM,
+            13 => Code::KeyN,
+            14 => Code::KeyO,
+            15 => Code::KeyP,
+            16 => Code::KeyQ,
+            17 => Code::KeyR,
+            18 => Code::KeyS,
+            19 => Code::KeyT,
+            20 => Code::KeyU,
+            21 => Code::KeyV,
+            22 => Code::KeyW,
+            23 => Code::KeyX,
+            24 => Code::KeyY,
+            _ => Code::KeyZ,
+        },
+        k @ 0x30..=0x39 => match k - 0x30 {
+            0 => Code::Digit0,
+            1 => Code::Digit1,
+            2 => Code::Digit2,
+            3 => Code::Digit3,
+            4 => Code::Digit4,
+            5 => Code::Digit5,
+            6 => Code::Digit6,
+            7 => Code::Digit7,
+            8 => Code::Digit8,
+            _ => Code::Digit9,
+        },
+        k @ 0x60..=0x69 => match k - 0x60 {
+            0 => Code::Numpad0,
+            1 => Code::Numpad1,
+            2 => Code::Numpad2,
+            3 => Code::Numpad3,
+            4 => Code::Numpad4,
+            5 => Code::Numpad5,
+            6 => Code::Numpad6,
+            7 => Code::Numpad7,
+            8 => Code::Numpad8,
+            _ => Code::Numpad9,
+        },
+        k @ 0x70..=0x87 => match k - 0x70 {
+            0 => Code::F1,
+            1 => Code::F2,
+            2 => Code::F3,
+            3 => Code::F4,
+            4 => Code::F5,
+            5 => Code::F6,
+            6 => Code::F7,
+            7 => Code::F8,
+            8 => Code::F9,
+            9 => Code::F10,
+            10 => Code::F11,
+            11 => Code::F12,
+            12 => Code::F13,
+            13 => Code::F14,
+            14 => Code::F15,
+            15 => Code::F16,
+            16 => Code::F17,
+            17 => Code::F18,
+            18 => Code::F19,
+            19 => Code::F20,
+            20 => Code::F21,
+            21 => Code::F22,
+            22 => Code::F23,
+            _ => Code::F24,
+        },
+        // Numpad operators (VK_MULTIPLY..VK_DIVIDE).
+        0x6A => Code::NumpadMultiply,
+        0x6B => Code::NumpadAdd,
+        0x6C => Code::NumpadComma,
+        0x6D => Code::NumpadSubtract,
+        0x6E => Code::NumpadDecimal,
+        0x6F => Code::NumpadDivide,
+        // VK_OEM_103: the "<>" key on ISO layouts (re-registers as
+        // VK_OEM_102 — the closest code global-hotkey maps back).
+        0xE2 => Code::IntlBackslash,
+        _ => return None,
+    })
+}
+
+/// Is the given virtual key physically down right now?
+fn key_down(vk: i32) -> bool {
+    unsafe { GetAsyncKeyState(vk) < 0 }
+}
+
+/// Modifier keys currently held down, for the capture hook.
+pub fn held_modifiers() -> Modifiers {
+    let mut m = Modifiers::empty();
+    if key_down(0x11) {
+        m |= Modifiers::CONTROL;
+    }
+    if key_down(0x10) {
+        m |= Modifiers::SHIFT;
+    }
+    if key_down(0x12) {
+        m |= Modifiers::ALT;
+    }
+    if key_down(0x5B) || key_down(0x5C) {
+        m |= Modifiers::META;
+    }
+    m
+}
+
+// ---------------------------------------------------------------------------
+// Low-level keyboard hook: hotkey capture
+// ---------------------------------------------------------------------------
+
+thread_local! {
+    /// Sender used by the hook-thread callback to forward captured keys
+    /// (vk code + the modifiers held AT THE MOMENT of the event, read on
+    /// the hook thread so a fast tap is never recorded without them).
+    static HOOK_TX: RefCell<Option<mpsc::Sender<(u32, Modifiers)>>> = const { RefCell::new(None) };
+    /// egui context clone for the hook thread: tray clicks must wake the UI
+    /// even while the root window is hidden (no frames would run otherwise).
+    static HOOK_CTX: RefCell<Option<Context>> = const { RefCell::new(None) };
+}
+
+unsafe extern "system" fn kbd_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    unsafe {
+        if code >= 0 {
+            let k = &*(lp as *const KBDLLHOOKSTRUCT);
+            if app().mode() == Mode::Capture {
+                // Modifiers are read HERE, on the hook thread, at the moment
+                // of the event: reading them later on the UI thread would
+                // miss a modifier released within the same frame.
+                let mods = held_modifiers();
+                HOOK_TX.with(|t| {
+                    if let Some(tx) = t.borrow().as_ref() {
+                        let _ = tx.send((k.vkCode, mods));
+                    }
+                });
+                return 1; // swallow everything while capturing
+            }
+        }
+        CallNextHookEx(std::ptr::null_mut(), code, wp, lp)
+    }
+}
+
+/// Dedicated thread owning the LL keyboard hook with its own message pump.
+/// A hook installed on the UI thread gets dropped by Windows whenever that
+/// thread stalls past the hook timeout (e.g. while eframe creates the
+/// settings-menu window), and never comes back; this pump never stalls.
+pub struct AppPtr(pub *mut crate::app::App);
+unsafe impl Send for AppPtr {}
+impl AppPtr {
+    fn get(self) -> *mut crate::app::App {
+        self.0
+    }
+}
+
+pub fn start_hook_thread(app_ptr: AppPtr, tx: mpsc::Sender<(u32, Modifiers)>, ctx: Context) {
+    std::thread::spawn(move || {
+        crate::app::APP.with(|c| c.set(app_ptr.get()));
+        HOOK_TX.with(|t| t.replace(Some(tx)));
+        HOOK_CTX.with(|c| c.replace(Some(ctx.clone())));
+        unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(kbd_hook), std::ptr::null_mut(), 0) };
+        unsafe { create_tray() };
+        let mut msg: MSG = unsafe { std::mem::zeroed() };
+        // Capture fallback state: per-vk down flags + previous capture mode.
+        let mut last = [false; 255];
+        let mut prev_cap = false;
+        let mut tick = 0u32;
+        loop {
+            while unsafe { PeekMessageW(&mut msg, HWND::default(), 0, 0, PM_REMOVE) } > 0 {
+                unsafe {
+                    TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+            }
+            // Track the user's last external window as the paste target:
+            // clicking the mic widget steals the foreground, and idle
+            // widgets render no frames, so this thread owns the tracking.
+            tick += 1;
+            if tick % 10 == 0 {
+                let fg = unsafe { GetForegroundWindow() } as usize;
+                if fg != 0 && own_hwnd(fg) {
+                    // keep the previous target
+                } else if fg != 0 {
+                    crate::app::APP.with(|c| unsafe {
+                        (*c.get())
+                            .target_hwnd
+                            .store(fg, std::sync::atomic::Ordering::Relaxed)
+                    });
+                }
+            }
+            // Capture fallback: LL-hook notifications can stop being
+            // delivered (Windows drops the chain); poll key transitions
+            // so hotkey capture never depends on the hook staying alive.
+            let cap = crate::app::APP.with(|c| unsafe { (*c.get()).mode() }) == Mode::Capture;
+            if cap && !prev_cap {
+                last = [false; 255];
+            }
+            prev_cap = cap;
+            if cap {
+                for vk in 0..=254i32 {
+                    let down = key_down(vk);
+                    if down && !last[vk as usize] {
+                        // Same as the LL hook: snapshot the modifiers on
+                        // this thread while the key (and its modifiers) are
+                        // still physically held.
+                        let mods = held_modifiers();
+                        HOOK_TX.with(|t| {
+                            if let Some(tx) = t.borrow().as_ref() {
+                                let _ = tx.send((vk as u32, mods));
+                            }
+                        });
+                        // Wake the UI thread so the captured key is drained
+                        // while still held.
+                        ctx.request_repaint();
+                    }
+                    last[vk as usize] = down;
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    });
+}
+
+// ---------------------------------------------------------------------------
+// Tray icon: the restore path for the hidden mic.
+// ---------------------------------------------------------------------------
+
+/// Tray callback message (WM_APP + 1).
+const WM_TRAY: u32 = 0x8001;
+/// Set by the tray window proc, consumed by the UI thread each frame.
+pub static TRAY_TOGGLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// A double-click or right-click also reopens the settings menu.
+pub static TRAY_MENU: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+unsafe extern "system" fn tray_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if msg == WM_TRAY {
+        match lp as u32 {
+            WM_LBUTTONUP => TRAY_TOGGLE.store(true, std::sync::atomic::Ordering::Relaxed),
+            WM_LBUTTONDBLCLK => {
+                // Settings gesture only: a toggle here would hide the widget
+                // right after the menu-reveal un-hid it (and vice versa).
+                TRAY_MENU.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+            WM_RBUTTONUP => TRAY_MENU.store(true, std::sync::atomic::Ordering::Relaxed),
+            _ => {}
+        }
+        // Wake the UI thread: a hidden root window renders no frames on its
+        // own, so the pending toggle would sit unconsumed forever.
+        HOOK_CTX.with(|c| {
+            if let Some(ctx) = c.borrow().as_ref() {
+                ctx.request_repaint();
+            }
+        });
+        return 0;
+    }
+    unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
+}
+
+/// Shared mic icon handle (tray + taskbar): created once and reused, so a
+/// run leaks at most one HICON — destroyed in `remove_tray` on exit.
+static MIC_ICON: Mutex<Option<usize>> = Mutex::new(None);
+
+/// The cached mic icon, created on first use (hook or UI thread).
+pub fn mic_icon() -> usize {
+    let mut g = MIC_ICON.lock().unwrap();
+    if g.is_none() {
+        *g = Some(unsafe { make_mic_icon() });
+    }
+    g.unwrap()
+}
+
+/// 32x32 app icon: light mic with a red recording glow on a dark gradient
+/// rounded square (the widget's palette). Rendered at runtime, 4x
+/// supersampled for smooth edges.
+pub unsafe fn make_mic_icon() -> usize {
+    const N: i32 = 32;
+    let bmi = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: N,
+            biHeight: N, // bottom-up (CreateIconIndirect rejects top-down)
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: 0,
+            biSizeImage: 0,
+            biXPelsPerMeter: 0,
+            biYPelsPerMeter: 0,
+            biClrUsed: 0,
+            biClrImportant: 0,
+        },
+        bmiColors: [RGBQUAD {
+            rgbBlue: 0,
+            rgbGreen: 0,
+            rgbRed: 0,
+            rgbReserved: 0,
+        }; 1],
+    };
+    let mut bits: *mut std::ffi::c_void = std::ptr::null_mut();
+    let hdc = unsafe { GetDC(HWND::default()) };
+    let hbmp =
+        unsafe { CreateDIBSection(hdc, &bmi, DIB_RGB_COLORS, &mut bits, std::ptr::null_mut(), 0) };
+    unsafe { ReleaseDC(HWND::default(), hdc) };
+    if bits.is_null() {
+        // DIB allocation failed: nothing to paint into, hand back no icon.
+        unsafe { DeleteObject(hbmp as _) };
+        return 0;
+    }
+    let px = bits as *mut u32;
+    // Signed distance to a rounded box (negative inside).
+    let rbox = |fx: f32, fy: f32, cx: f32, cy: f32, hx: f32, hy: f32, r: f32| -> f32 {
+        let qx = (fx - cx).abs() - (hx - r);
+        let qy = (fy - cy).abs() - (hy - r);
+        let ox = qx.max(0.0);
+        let oy = qy.max(0.0);
+        (ox * ox + oy * oy).sqrt() + qx.max(qy).min(0.0) - r
+    };
+    let cov = |d: f32| (0.5 - d).clamp(0.0, 1.0); // anti-aliased coverage
+    let ss = 4u32; // supersampling factor
+    for y in 0..N {
+        for x in 0..N {
+            let mut acc = [0.0f32; 4]; // r, g, b, a accumulated over samples
+            for sy in 0..ss {
+                for sx in 0..ss {
+                    let fx = x as f32 + (sx as f32 + 0.5) / ss as f32;
+                    let fy = y as f32 + (sy as f32 + 0.5) / ss as f32;
+                    // Background: dark vertical-gradient rounded square.
+                    let d = rbox(fx, fy, 16.0, 16.0, 16.0, 16.0, 8.0);
+                    let a_bg = cov(d);
+                    if a_bg <= 0.0 {
+                        continue;
+                    }
+                    let t = (fy / 32.0).clamp(0.0, 1.0);
+                    let (mut r, mut g, mut b) = (
+                        64.0 + (38.0 - 64.0) * t,
+                        64.0 + (38.0 - 64.0) * t,
+                        78.0 + (48.0 - 78.0) * t,
+                    );
+                    // Soft red glow radiating from the capsule.
+                    let dc = rbox(fx, fy, 16.0, 11.0, 4.4, 6.6, 3.6);
+                    let glow = (1.0 - dc / 7.0).clamp(0.0, 1.0) * 0.55;
+                    r += (240.0 - r) * glow;
+                    g += (80.0 - g) * glow;
+                    b += (66.0 - b) * glow;
+                    // Glyph: capsule, cradle arc, stem, base — light gray.
+                    let capsule = rbox(fx, fy, 16.0, 11.0, 4.4, 6.6, 3.6);
+                    let stem = rbox(fx, fy, 16.0, 19.0, 1.6, 2.8, 1.0);
+                    let base = rbox(fx, fy, 16.0, 22.8, 6.0, 1.4, 1.0);
+                    let ring = ((fx - 16.0).powi(2) + (fy - 11.0).powi(2)).sqrt() - 7.8;
+                    let cradle = (ring.abs() - 1.5).max(12.0 - fy); // lower arc only
+                    let glyph = capsule.min(stem).min(base).min(cradle);
+                    let a_g = cov(glyph);
+                    r += (250.0 - r) * a_g;
+                    g += (246.0 - g) * a_g;
+                    b += (246.0 - b) * a_g;
+                    // Light rim so the dark square stays visible on dark bars.
+                    if d > -1.4 && d < -0.2 {
+                        r += 60.0;
+                        g += 60.0;
+                        b += 66.0;
+                    }
+                    acc[0] += r * a_bg;
+                    acc[1] += g * a_bg;
+                    acc[2] += b * a_bg;
+                    acc[3] += a_bg;
+                }
+            }
+            let n = (ss * ss) as f32;
+            let a = (acc[3] / n * 255.0).round() as u8;
+            let (r, g, b) = if acc[3] > 0.0 {
+                (
+                    (acc[0] / acc[3]).round() as u8,
+                    (acc[1] / acc[3]).round() as u8,
+                    (acc[2] / acc[3]).round() as u8,
+                )
+            } else {
+                (0, 0, 0)
+            };
+            // 32-bit DIB memory order is BGRA; bottom-up layout.
+            let c = ((a as u32) << 24) | ((r as u32) << 16) | ((g as u32) << 8) | b as u32;
+            unsafe { *px.add(((N - 1 - y) * N + x) as usize) = c };
+        }
+    }
+    let hdc2 = unsafe { GetDC(HWND::default()) };
+    let (ii, mask) = {
+        let mut mbits: *mut std::ffi::c_void = std::ptr::null_mut();
+        let mask = {
+            // Explicit 1bpp AND-mask (all zero = opaque); alpha still rounds
+            // the corners.
+            let mb = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: N,
+                    biHeight: N,
+                    biPlanes: 1,
+                    biBitCount: 1,
+                    biCompression: 0,
+                    biSizeImage: 0,
+                    biXPelsPerMeter: 0,
+                    biYPelsPerMeter: 0,
+                    biClrUsed: 0,
+                    biClrImportant: 0,
+                },
+                bmiColors: [RGBQUAD {
+                    rgbBlue: 0,
+                    rgbGreen: 0,
+                    rgbRed: 0,
+                    rgbReserved: 0,
+                }; 1],
+            };
+            let h = unsafe {
+                CreateDIBSection(hdc2, &mb, DIB_RGB_COLORS, &mut mbits, std::ptr::null_mut(), 0)
+            };
+            if !mbits.is_null() {
+                unsafe { std::slice::from_raw_parts_mut(mbits as *mut u8, 128).fill(0) };
+            }
+            h
+        };
+        (
+            ICONINFO {
+                fIcon: 1,
+                xHotspot: 0,
+                yHotspot: 0,
+                hbmMask: mask,
+                hbmColor: hbmp,
+            },
+            mask,
+        )
+    };
+    unsafe { SetLastError(0) };
+    let icon = unsafe { CreateIconIndirect(&ii) };
+    if icon.is_null() {
+        let u = crate::i18n::ui(&crate::app::app().settings.lang);
+        crate::app::log_line(&crate::i18n::fill(u.icon_err, &[&unsafe { GetLastError() }]));
+    }
+    // CreateIconIndirect copies both bitmaps: release the DIB sections and
+    // the screen DC so neither leaks across the two call sites.
+    unsafe {
+        DeleteObject(hbmp as _);
+        DeleteObject(mask as _);
+        ReleaseDC(HWND::default(), hdc2);
+    }
+    icon as usize
+}
+
+/// Message-only window owning the tray icon. It lives on the hook thread,
+/// which is the thread that pumps its messages.
+unsafe fn create_tray() {
+    let cls = widestr("v2t_tray");
+    let wc = WNDCLASSEXW {
+        cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+        style: 0,
+        lpfnWndProc: Some(tray_proc),
+        cbClsExtra: 0,
+        cbWndExtra: 0,
+        hInstance: unsafe { GetModuleHandleW(std::ptr::null()) },
+        hIcon: std::ptr::null_mut(),
+        hCursor: std::ptr::null_mut(),
+        hbrBackground: std::ptr::null_mut(),
+        lpszMenuName: std::ptr::null(),
+        lpszClassName: cls.as_ptr(),
+        hIconSm: std::ptr::null_mut(),
+    };
+    if unsafe { RegisterClassExW(&wc) } == 0 {
+        return;
+    }
+    let hwnd = unsafe {
+        CreateWindowExW(
+            0,
+            cls.as_ptr(),
+            std::ptr::null(),
+            0,
+            0,
+            0,
+            0,
+            0,
+            HWND_MESSAGE,
+            std::ptr::null_mut(),
+            wc.hInstance,
+            std::ptr::null(),
+        )
+    };
+    let u = crate::i18n::ui(&crate::app::app().settings.lang);
+    let mut tip = [0u16; 128];
+    let t: Vec<u16> = u.tray_tip.encode_utf16().chain(Some(0)).collect();
+    for (i, c) in t.iter().take(127).enumerate() {
+        tip[i] = *c;
+    }
+    let mut nid: NOTIFYICONDATAW = unsafe { std::mem::zeroed() };
+    nid.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
+    nid.hWnd = hwnd;
+    nid.uID = 1;
+    nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+    nid.uCallbackMessage = WM_TRAY;
+    nid.hIcon = mic_icon() as _;
+    nid.szTip = tip;
+    *TRAY_HWND.lock().unwrap() = hwnd as usize;
+    crate::app::log_line(&crate::i18n::fill(
+        u.tray_added,
+        &[&(unsafe { Shell_NotifyIconW(NIM_ADD, &nid) } != 0)],
+    ));
+}
+
+/// Re-apply the tray tooltip after an interface-language switch: the tip
+/// lives in the tray icon data (outside egui), so nothing repaints it.
+pub fn refresh_tray_tip() {
+    let h = *TRAY_HWND.lock().unwrap();
+    if h == 0 {
+        return;
+    }
+    let mut tip = [0u16; 128];
+    let t: Vec<u16> = crate::i18n::ui(&crate::app::app().settings.lang)
+        .tray_tip
+        .encode_utf16()
+        .chain(Some(0))
+        .collect();
+    for (i, c) in t.iter().take(127).enumerate() {
+        tip[i] = *c;
+    }
+    let mut nid: NOTIFYICONDATAW = unsafe { std::mem::zeroed() };
+    nid.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
+    nid.hWnd = h as HWND;
+    nid.uID = 1;
+    nid.uFlags = NIF_TIP;
+    nid.szTip = tip;
+    unsafe { Shell_NotifyIconW(NIM_MODIFY, &nid) };
+}
+
+/// Tray message window (set by create_tray on the hook thread).
+static TRAY_HWND: Mutex<usize> = Mutex::new(0);
+
+/// Remove the tray icon on app exit so no ghost icon lingers in the
+/// notification area until hover.
+pub fn remove_tray() {
+    // Release the shared icon handle first: the tray (and the taskbar, once
+    // the widget window closes) stops referencing it. Also covers the
+    // tray-never-created path, which would otherwise leak the HICON.
+    if let Some(h) = MIC_ICON.lock().unwrap().take() {
+        unsafe { DestroyIcon(h as _) };
+    }
+    let h = *TRAY_HWND.lock().unwrap();
+    if h == 0 {
+        return;
+    }
+    let mut nid: NOTIFYICONDATAW = unsafe { std::mem::zeroed() };
+    nid.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
+    nid.hWnd = h as HWND;
+    nid.uID = 1;
+    nid.uFlags = NIF_MESSAGE;
+    unsafe { Shell_NotifyIconW(NIM_DELETE, &nid) };
+}
