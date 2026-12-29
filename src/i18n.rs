@@ -203,12 +203,96 @@ pub const EN: Ui = Ui {
     mic_none: "(no microphone: {})",
 };
 
-/// Strings for an interface language; unknown codes fall back to Russian.
+/// Strings for an interface language: Russian for the `ru` decode language,
+/// English for everything else (the app has exactly two interfaces).
 pub fn ui(lang: &str) -> &'static Ui {
-    if lang == "en" {
-        &EN
-    } else {
+    if lang == "ru" {
         &RU
+    } else {
+        &EN
+    }
+}
+
+/// Display name of a decode-language code in the menu (RU/EN by the current
+/// interface language). Unknown codes fall through to the code itself.
+pub fn lang_name(code: &str, ru: bool) -> &'static str {
+    let (n_ru, n_en) = match code {
+        "am" => ("Амхарский", "Amharic"),
+        "ar" => ("Арабский", "Arabic"),
+        "as" => ("Ассамский", "Assamese"),
+        "az" => ("Азербайджанский", "Azerbaijani"),
+        "ba" => ("Башкирский", "Bashkir"),
+        "be" => ("Белорусский", "Belarusian"),
+        "bg" => ("Болгарский", "Bulgarian"),
+        "bn" => ("Бенгальский", "Bengali"),
+        "bs" => ("Боснийский", "Bosnian"),
+        "cs" => ("Чешский", "Czech"),
+        "da" => ("Датский", "Danish"),
+        "de" => ("Немецкий", "German"),
+        "el" => ("Греческий", "Greek"),
+        "en" => ("Английский", "English"),
+        "es" => ("Испанский", "Spanish"),
+        "et" => ("Эстонский", "Estonian"),
+        "fa" => ("Персидский", "Persian"),
+        "fi" => ("Финский", "Finnish"),
+        "fr" => ("Французский", "French"),
+        "gu" => ("Гуджарати", "Gujarati"),
+        "he" => ("Иврит", "Hebrew"),
+        "hi" => ("Хинди", "Hindi"),
+        "hr" => ("Хорватский", "Croatian"),
+        "hu" => ("Венгерский", "Hungarian"),
+        "hy" => ("Армянский", "Armenian"),
+        "id" => ("Индонезийский", "Indonesian"),
+        "is" => ("Исландский", "Icelandic"),
+        "it" => ("Итальянский", "Italian"),
+        "ja" => ("Японский", "Japanese"),
+        "ka" => ("Грузинский", "Georgian"),
+        "kk" => ("Казахский", "Kazakh"),
+        "km" => ("Кхмерский", "Khmer"),
+        "kn" => ("Каннада", "Kannada"),
+        "ko" => ("Корейский", "Korean"),
+        "ku" => ("Курдский", "Kurdish"),
+        "ky" => ("Киргизский", "Kyrgyz"),
+        "lo" => ("Лаосский", "Lao"),
+        "lt" => ("Литовский", "Lithuanian"),
+        "lv" => ("Латышский", "Latvian"),
+        "mk" => ("Македонский", "Macedonian"),
+        "ml" => ("Малаялам", "Malayalam"),
+        "mn" => ("Монгольский", "Mongolian"),
+        "mr" => ("Маратхи", "Marathi"),
+        "ms" => ("Малайский", "Malay"),
+        "my" => ("Бирманский", "Burmese"),
+        "nl" => ("Нидерландский", "Dutch"),
+        "no" => ("Норвежский", "Norwegian"),
+        "or" => ("Ория", "Oriya"),
+        "pa" => ("Панджаби", "Punjabi"),
+        "pl" => ("Польский", "Polish"),
+        "pt" => ("Португальский", "Portuguese"),
+        "ro" => ("Румынский", "Romanian"),
+        "ru" => ("Русский", "Russian"),
+        "sk" => ("Словацкий", "Slovak"),
+        "sl" => ("Словенский", "Slovenian"),
+        "sq" => ("Албанский", "Albanian"),
+        "sr" => ("Сербский", "Serbian"),
+        "sv" => ("Шведский", "Swedish"),
+        "ta" => ("Тамильский", "Tamil"),
+        "te" => ("Телугу", "Telugu"),
+        "th" => ("Тайский", "Thai"),
+        "tk" => ("Туркменский", "Turkmen"),
+        "tr" => ("Турецкий", "Turkish"),
+        "tt" => ("Татарский", "Tatar"),
+        "uk" => ("Украинский", "Ukrainian"),
+        "ur" => ("Урду", "Urdu"),
+        "uz" => ("Узбекский", "Uzbek"),
+        "vi" => ("Вьетнамский", "Vietnamese"),
+        "yue" => ("Кантонский", "Cantonese"),
+        "zh" => ("Китайский", "Chinese"),
+        _ => return "",
+    };
+    if ru {
+        n_ru
+    } else {
+        n_en
     }
 }
 

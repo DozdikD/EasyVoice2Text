@@ -1,26 +1,23 @@
-//! tinyasr integration: model loading, word/text helpers, self-test.
+//! tinyasr integration: model packs, word/text helpers, self-test.
+//!
+//! A pack is one `.tzf` file whose stem lists its language codes joined by
+//! `-` (tinyasr naming: `en-ru-uk.tzf`). The menu's language list is derived
+//! from the packs found in the models folder — nothing is hardcoded here.
 
 use std::path::PathBuf;
 
 use tinyasr::{Event, Models, Session, Word};
 
-pub const LANG: &str = "ru";
-
-/// Decode languages offered in the menu: (model code, display name). The
-/// bundled model also carries "uk", but it is not offered on purpose.
-pub const DECODE_LANGS: [(&str, &str); 2] = [("en", "English"), ("ru", "Русский")];
-
 /// Find models/ by walking up the parent directories from the executable
 /// (works when launched from target/release or the project root), then fall
 /// back to ./models relative to the current directory.
 fn models_dir() -> PathBuf {
-    const MARKER: &str = "en-ru-uk.tzf";
     let mut dir = std::env::current_exe()
         .ok()
         .and_then(|e| e.parent().map(|p| p.to_path_buf()));
     while let Some(d) = dir {
         let m = d.join("models");
-        if m.join(MARKER).exists() {
+        if has_tzf(&m) {
             return m;
         }
         dir = d.parent().map(|p| p.to_path_buf());
@@ -28,23 +25,97 @@ fn models_dir() -> PathBuf {
     PathBuf::from("models")
 }
 
-/// Load the ASR + VAD models (and the punctuation model when present).
-pub fn load_models() -> Models {
+/// True when the folder holds at least one model pack.
+fn has_tzf(m: &std::path::Path) -> bool {
+    std::fs::read_dir(m)
+        .map(|rd| {
+            rd.filter_map(|e| e.ok())
+                .any(|e| e.path().extension().is_some_and(|x| x == "tzf"))
+        })
+        .unwrap_or(false)
+}
+
+/// All model packs in the models folder. The bundled default (`en-ru-uk`)
+/// comes first, the rest is alphabetical; codes within a pack follow the
+/// file stem order.
+pub fn packs() -> Vec<PathBuf> {
     let dir = models_dir();
-    let asr = dir.join("en-ru-uk.tzf");
+    let mut v: Vec<PathBuf> = std::fs::read_dir(&dir)
+        .map(|rd| {
+            rd.filter_map(|e| e.ok())
+                .map(|e| e.path())
+                .filter(|p| p.extension().is_some_and(|x| x == "tzf"))
+                .collect()
+        })
+        .unwrap_or_default();
+    v.sort_by(|a, b| {
+        let ka = a.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+        let kb = b.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+        let da = ka == "en-ru-uk";
+        let db = kb == "en-ru-uk";
+        db.then_some(()).cmp(&da.then_some(())).then_with(|| ka.cmp(&kb))
+    });
+    v
+}
+
+/// Language codes of one pack: its stem split on `-`.
+pub fn pack_langs(p: &std::path::Path) -> Vec<String> {
+    p.file_stem()
+        .map(|s| s.to_string_lossy())
+        .unwrap_or_default()
+        .split('-')
+        .filter(|c| !c.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// The pack carrying `code`, if any.
+pub fn pack_for(code: &str) -> Option<PathBuf> {
+    packs()
+        .into_iter()
+        .find(|p| pack_langs(p).iter().any(|c| c == code))
+}
+
+/// Every language code across all packs, deduplicated (the active default
+/// pack's languages come first), in menu order.
+pub fn all_lang_codes() -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for p in packs() {
+        for c in pack_langs(&p) {
+            if !out.contains(&c) {
+                out.push(c);
+            }
+        }
+    }
+    out
+}
+
+/// Load one pack with the shared VAD / punctuation models and threads.
+pub fn load_pack(asr: &std::path::Path) -> Result<Models, &'static str> {
+    let dir = models_dir();
     let vad = dir.join("silero_vad.onnx");
     let para = dir.join("tinypar.tpar");
-
-    println!("Loading models from {} ...", dir.display());
-    let mut models = Models::load_file(&asr, &vad)
-        .unwrap_or_else(|e| panic!("failed to load models: {e}"));
+    let mut models = Models::load_file(asr, &vad)?;
     if para.exists() {
         models.set_para_file(Some(&para)).ok();
     }
     let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
     models.set_threads(threads);
+    Ok(models)
+}
+
+/// Load the model for the user's language: the pack carrying it, or the
+/// first pack when the language is unknown. Returns the models and the pack
+/// file they came from.
+pub fn load_models(lang: &str) -> (Models, PathBuf) {
+    let dir = models_dir();
+    let ps = packs();
+    let pick = pack_for(lang).or_else(|| ps.first().cloned()).unwrap_or_else(|| dir.join("en-ru-uk.tzf"));
+    println!("Loading models from {} ...", dir.display());
+    let models = load_pack(&pick).unwrap_or_else(|e| panic!("failed to load models: {e}"));
+    let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
     println!("Loaded. Languages: {:?} (threads: {threads})", models.langs());
-    models
+    (models, pick)
 }
 
 /// Join words into text honoring the `join` flag (no space before the word).
@@ -63,7 +134,8 @@ pub fn words_to_text(ws: &[Word]) -> String {
 /// Not speech, but confirms the tinyasr integration runs and emits events.
 pub fn selftest(models: &Models) {
     println!("Self-test: session + 2 s of synthetic 440 Hz audio ...");
-    let mut s = Session::new(models, LANG, Default::default())
+    let code = models.langs().first().copied().unwrap_or("en");
+    let mut s = Session::new(models, code, Default::default())
         .unwrap_or_else(|e| panic!("session: {e}"));
     let sr = 16_000usize;
     let n = 2 * sr;

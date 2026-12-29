@@ -139,9 +139,8 @@ pub struct App {
     pub ptt_anim: f32,
     pub autostop_anim: f32,
     pub sounds_anim: f32,
-    /// Animated segment indices of the segmented controls (pause, lang, theme).
+    /// Animated segment indices of the segmented controls (pause, theme).
     pub seg_grace_anim: f32,
-    pub seg_lang_anim: f32,
     pub seg_theme_anim: f32,
     /// Startup welcome toast clock: set at launch (when the widget is
     /// visible); None once shown/expired or cancelled by recording.
@@ -208,6 +207,8 @@ pub struct App {
     /// the push-to-talk flag snapshot taken at event time.
     pub hotkey_rx: mpsc::Receiver<(GlobalHotKeyEvent, bool)>,
     pub models: Models,
+    /// The `.tzf` file `models` was loaded from (language menu swaps it).
+    pub models_pack: std::path::PathBuf,
     pub quitting: bool,
 }
 
@@ -219,8 +220,34 @@ impl App {
         self.mode.store(m.as_u8(), Ordering::Relaxed);
     }
 
+    /// Switch the decode language. When the loaded pack does not carry the
+    /// code, the pack that does is loaded and swapped in live (the active
+    /// session is dropped first; the next recording starts on the new model).
+    /// `Err` carries a message for a pack that cannot be loaded.
+    pub fn select_lang(&mut self, code: &str) -> Result<(), String> {
+        if code == self.settings.lang {
+            return Ok(());
+        }
+        if !self.models.langs().contains(&code) {
+            let pack = crate::asr::pack_for(code)
+                .ok_or_else(|| format!("no model pack carries \"{code}\""))?;
+            // Drop the running session before its models move out from
+            // under it (Session borrows `models` through the app pointer).
+            self.session = None;
+            let m = crate::asr::load_pack(&pack).map_err(|e| e.to_string())?;
+            self.models = m;
+            self.models_pack = pack;
+            log_line(&format!("model pack: {}", self.models_pack.display()));
+        }
+        self.settings.lang = code.to_string();
+        self.settings.save();
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         models: Models,
+        models_pack: std::path::PathBuf,
         settings: Settings,
         host: cpal::Host,
         audio_tx: mpsc::Sender<Vec<f32>>,
@@ -241,9 +268,14 @@ impl App {
             .position(|&m| m == settings.grace_ms)
             .unwrap_or(GRACE_CHOICES_MS.len()) as u8;
         // A stale/foreign language code would panic every session: fall back
-        // to Russian when the model does not carry the saved one.
-        if !crate::asr::DECODE_LANGS.iter().any(|(c, _)| *c == settings.lang) {
-            settings.lang = "ru".to_string();
+        // to Russian when the loaded pack carries it, else to its first
+        // language.
+        if !models.langs().contains(&settings.lang.as_str()) {
+            settings.lang = if models.langs().contains(&"ru") {
+                "ru".to_string()
+            } else {
+                models.langs().first().map(|l| l.to_string()).unwrap_or_default()
+            };
         }
         // Log plumbing: the UI thread owns log_hist; other threads (tray,
         // icon errors) send through the channel installed here.
@@ -291,10 +323,6 @@ impl App {
             autostop_anim: if settings.autostop { 1.0 } else { 0.0 },
             sounds_anim: if settings.sounds { 1.0 } else { 0.0 },
             seg_grace_anim: grace_choice as f32,
-            seg_lang_anim: crate::asr::DECODE_LANGS
-                .iter()
-                .position(|(c, _)| *c == settings.lang)
-                .unwrap_or(0) as f32,
             seg_theme_anim: match settings.theme {
                 None => 0.0,
                 Some(true) => 1.0,
@@ -340,6 +368,7 @@ impl App {
             audio_rx,
             hotkey_rx,
             models,
+            models_pack,
             quitting: false,
             settings,
         }

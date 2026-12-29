@@ -377,21 +377,42 @@ fn menu_body(a: &mut App, ui: &mut egui::Ui, ctx: &Context, close: &mut bool) {
     glass_separator(ui);
     ui.add_space(8.0);
     menu_section(ui, u.sec_lang);
-    let lang_idx = crate::asr::DECODE_LANGS
-        .iter()
-        .position(|(c, _)| *c == a.settings.lang)
-        .unwrap_or(0);
-    a.seg_lang_anim = step_switch_anim(a.seg_lang_anim, lang_idx as f32, ctx);
-    let lang_labels: Vec<String> =
-        crate::asr::DECODE_LANGS.iter().map(|(_, n)| (*n).to_string()).collect();
-    if let Some(i) = segment_row(ui, &lang_labels, a.seg_lang_anim) {
-        let (code, name) = crate::asr::DECODE_LANGS[i];
-        if code != a.settings.lang {
-            a.settings.lang = code.to_string();
-            a.settings.save();
-            crate::app::log_line(&crate::i18n::fill(u.lang_log, &[&name]));
-            // The tray tooltip lives outside egui — re-apply it by hand.
-            crate::win32::refresh_tray_tip();
+    // The list is derived from the model packs on disk: a pack's file name
+    // is its language codes ("en-ru-uk.tzf"). Names localize through the
+    // CURRENT interface language; selecting a code from another pack swaps
+    // the model live (App::select_lang).
+    let langs = crate::asr::all_lang_codes();
+    let is_ru = a.settings.lang == "ru";
+    let lang_name = |c: &str| {
+        let n = crate::i18n::lang_name(c, is_ru);
+        if n.is_empty() {
+            c.to_string()
+        } else {
+            n.to_string()
+        }
+    };
+    let lang_labels: Vec<String> = langs.iter().map(|c| lang_name(c)).collect();
+    let cur_idx = langs.iter().position(|c| *c == a.settings.lang).unwrap_or(0);
+    let mut idx = cur_idx;
+    let combo_w = ui.available_width();
+    egui::ComboBox::from_id_salt("lang_pick")
+        .selected_text(lang_labels.get(cur_idx).cloned().unwrap_or_default())
+        .width(combo_w)
+        .show_ui(ui, |ui| {
+            for (i, o) in lang_labels.iter().enumerate() {
+                ui.selectable_value(&mut idx, i, o);
+            }
+        });
+    if idx != cur_idx && !langs.is_empty() {
+        let code = langs[idx].clone();
+        let name = lang_name(&code);
+        match a.select_lang(&code) {
+            Ok(()) => {
+                crate::app::log_line(&crate::i18n::fill(u.lang_log, &[&name]));
+                // The tray tooltip lives outside egui — re-apply it by hand.
+                crate::win32::refresh_tray_tip();
+            }
+            Err(e) => crate::app::log_line(&e),
         }
     }
 

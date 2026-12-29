@@ -2,6 +2,15 @@
 
 All notable changes to this project, tagged in git (`vX.Y.Z`).
 
+## [1.1.0] - 2026-12-30
+
+- Languages come from the model packs: every `.tzf` in `models\` contributes
+  its language codes (the file stem is the code list), and the decode-language
+  menu is a combo built from them — drop a pack in the folder, its languages
+  appear. Selecting a language from another pack swaps the model live.
+- Interface language rule: Russian for `ru`, English for everything else.
+- First launch (no saved language) follows the Windows UI language.
+
 ## [1.0.3] - 2026-12-30
 
 - Single instance: a second launch exits quietly (named mutex guard).
