@@ -34,10 +34,10 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use crate::app::{app, Mode};
 
 /// Window titles of the viewports (shared with the window lookups).
-pub const WIDGET_TITLE: &str = "voice2text";
-pub const MENU_TITLE: &str = "voice2text — настройки";
-pub const BUBBLE_TITLE: &str = "voice2text — текст";
-pub const LOG_TITLE: &str = "voice2text — отладка";
+pub const WIDGET_TITLE: &str = "EasyVoice2Text";
+pub const MENU_TITLE: &str = "EasyVoice2Text — настройки";
+pub const BUBBLE_TITLE: &str = "EasyVoice2Text — текст";
+pub const LOG_TITLE: &str = "EasyVoice2Text — отладка";
 
 /// Per-monitor DPI awareness so egui/winit get physical-pixel geometry.
 pub fn set_dpi_awareness() {

@@ -1,4 +1,4 @@
-# voice2text
+# EasyVoice2Text
 
 Голосовая диктовка для Windows и OpenCode TUI: нажимаешь хоткей (или кликаешь по виджету) — говоришь — текст сам вставляется в активное окно. Распознавание локальное, на [tinyasr](https://github.com/dkaraush/tinyasr) (ru / en / uk), без облака и без задержки на сеть.
 
@@ -39,7 +39,7 @@
 
 ## Настройки (ini)
 
-Файл: `%APPDATA%\voice2text\settings.ini`, plain `key=value`:
+Файл: `%APPDATA%\EasyVoice2Text\settings.ini`, plain `key=value`:
 
 | Ключ | По умолчанию | Смысл |
 |---|---|---|
@@ -74,7 +74,7 @@
 ```powershell
 cargo build --release
 # запуск:
-target\release\voice2text.exe
+target\release\easyvoice2text.exe
 ```
 
 Линт-гейт проекта (должен быть 0/0):
@@ -83,7 +83,7 @@ target\release\voice2text.exe
 cargo clippy --release -- -D warnings
 ```
 
-Перед пересборкой запущенный `voice2text.exe` надо остановить — файл занят.
+Перед пересборкой запущенный `easyvoice2text.exe` надо остановить — файл занят.
 
 ## Архитектура
 
@@ -102,6 +102,6 @@ cargo clippy --release -- -D warnings
 
 ## Git
 
-- Репозиторий: https://github.com/DozdikD/voice2text (приватный), ветка `main`.
+- Репозиторий: https://github.com/DozdikD/EasyVoice2Text (приватный), ветка `main`.
 - Игнорируются: `target/`, `.backups/`, `models/*.gz`, `*.old`.
 - Локальные снапшоты файлов — `.backups/` (вне git).

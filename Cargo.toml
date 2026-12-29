@@ -1,5 +1,5 @@
 [package]
-name = "voice2text"
+name = "easyvoice2text"
 version = "0.1.0"
 edition = "2024"
 

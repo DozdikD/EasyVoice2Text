@@ -1,6 +1,6 @@
-//! Persisted settings (%APPDATA%\voice2text\settings.ini, plain key=value).
+//! Persisted settings (%APPDATA%\EasyVoice2Text\settings.ini, plain key=value).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use global_hotkey::hotkey::{Code, HotKey, Modifiers};
 
@@ -62,7 +62,27 @@ impl Default for Settings {
 impl Settings {
     fn path() -> Option<PathBuf> {
         std::env::var_os("APPDATA")
-            .map(|app| PathBuf::from(app).join("voice2text").join("settings.ini"))
+            .map(|app| PathBuf::from(app).join("EasyVoice2Text").join("settings.ini"))
+    }
+
+    /// One-time move of the pre-rename ini (%APPDATA%\voice2text\settings.ini)
+    /// into the new folder: the old file is the single source of truth until
+    /// it is gone, so a rollback to the old build keeps working from a copy
+    /// only while rename() fails.
+    fn migrate_legacy(p: &Path) {
+        let Some(app) = std::env::var_os("APPDATA") else {
+            return;
+        };
+        let old = PathBuf::from(app).join("voice2text").join("settings.ini");
+        if !old.exists() || p.exists() {
+            return;
+        }
+        if let Some(dir) = p.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        if std::fs::rename(&old, p).is_err() {
+            let _ = std::fs::copy(&old, p);
+        }
     }
 
     pub fn load() -> Settings {
@@ -70,6 +90,7 @@ impl Settings {
         let Some(p) = Settings::path() else {
             return s;
         };
+        Self::migrate_legacy(&p);
         let Ok(txt) = std::fs::read_to_string(&p) else {
             return s;
         };

@@ -1,4 +1,4 @@
-//! voice2text: dictation with a global hotkey, powered by tinyasr (Russian).
+//! EasyVoice2Text: dictation with a global hotkey, powered by tinyasr (Russian).
 //!
 //! A floating mic widget (egui/eframe) on the desktop shows the state
 //! (idle / recording / hotkey capture). Click the widget (or press the
@@ -70,7 +70,7 @@ fn main() {
     };
 
     eframe::run_native(
-        "voice2text",
+        "EasyVoice2Text",
         options,
         Box::new(move |cc| {
             // Watcher thread: blocks on the global-hotkey channel and wakes
