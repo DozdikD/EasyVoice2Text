@@ -12,7 +12,11 @@
 Press the hotkey (or click the widget) → speak → the text pastes itself into the active window.
 Everything is local: [tinyasr](https://github.com/dkaraush/tinyasr), no cloud, no network latency.
 
-![widget](models/preview.png)
+[![Release](https://img.shields.io/github/v/release/DozdikD/EasyVoice2Text?style=for-the-badge&color=1f6feb)](https://github.com/DozdikD/EasyVoice2Text/releases)
+![License: MIT](https://img.shields.io/badge/License-MIT-6e7681?style=for-the-badge)
+![Rust](https://img.shields.io/badge/Rust-1.101-dea58f?style=for-the-badge&logo=rust&logoColor=white)
+
+![demo](models/demo.gif)
 
 </div>
 
@@ -140,7 +144,11 @@ distributed by the [tinyasr](https://github.com/dkaraush/tinyasr) authors under
 Нажал хоткей (или кликнул по виджету) → говоришь → текст сам вставляется в активное окно.
 Всё локально: [tinyasr](https://github.com/dkaraush/tinyasr), без облака и без сетевых задержек.
 
-![виджет](models/preview.png)
+[![Release](https://img.shields.io/github/v/release/DozdikD/EasyVoice2Text?style=for-the-badge&color=1f6feb)](https://github.com/DozdikD/EasyVoice2Text/releases)
+![License: MIT](https://img.shields.io/badge/License-MIT-6e7681?style=for-the-badge)
+![Rust](https://img.shields.io/badge/Rust-1.101-dea58f?style=for-the-badge&logo=rust&logoColor=white)
+
+![демо](models/demo.gif)
 
 </div>
 
