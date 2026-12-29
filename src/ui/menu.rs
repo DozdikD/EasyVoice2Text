@@ -382,9 +382,10 @@ fn menu_body(a: &mut App, ui: &mut egui::Ui, ctx: &Context, close: &mut bool) {
     // CURRENT interface language; selecting a code from another pack swaps
     // the model live (App::select_lang).
     let langs = crate::asr::all_lang_codes();
-    let is_ru = a.settings.lang == "ru";
+    // Language names are always shown in English (the codes themselves are
+    // universal; a second naming would only add noise).
     let lang_name = |c: &str| {
-        let n = crate::i18n::lang_name(c, is_ru);
+        let n = crate::i18n::lang_name(c, false);
         if n.is_empty() {
             c.to_string()
         } else {
