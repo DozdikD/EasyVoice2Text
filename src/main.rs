@@ -35,8 +35,12 @@ use ui::shared::widget_options;
 use win32::{set_dpi_awareness, style_widget_window};
 
 fn main() {
+    // The self-test bypasses the single-instance guard: it opens no window
+    // and must run even while the app is already up (otherwise it would
+    // exit silently with a success code and no output).
+    let selftest = std::env::args().any(|a| a == "--selftest");
     // A second launch finds the instance mutex held and exits quietly.
-    if !win32::first_instance() {
+    if !selftest && !win32::first_instance() {
         return;
     }
     set_dpi_awareness();
@@ -51,7 +55,7 @@ fn main() {
     // Models come after settings: the saved language picks the model pack
     // to load (the user may have dropped extra .tzf files into models/).
     let models = asr::load_models(&settings.lang);
-    if std::env::args().any(|a| a == "--selftest") {
+    if selftest {
         asr::selftest(&models);
         return;
     }

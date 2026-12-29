@@ -2,6 +2,11 @@
 
 All notable changes to this project, tagged in git (`vX.Y.Z`).
 
+## [1.2.1] - 2026-12-30
+
+- `--selftest` now bypasses the single-instance mutex: it used to exit
+  silently (success code, no output) while the app was already running.
+
 ## [1.2.0] - 2026-12-30
 
 - The built exe is now `EasyVoice2Text.exe` — the same casing the menu
