@@ -1,6 +1,7 @@
 <div align="center">
 
-[Русский](https://github.com/DozdikD/EasyVoice2Text/blob/main/README.ru.md) · **English**
+![English](https://img.shields.io/badge/English-1f6feb?style=for-the-badge&logo=googletranslate&logoColor=white)
+[![Русский](https://img.shields.io/badge/Русский-6e7681?style=for-the-badge&logo=googletranslate&logoColor=white)](https://github.com/DozdikD/EasyVoice2Text/blob/main/README.ru.md)
 
 # 🎙️ EasyVoice2Text
 
