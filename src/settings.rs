@@ -42,6 +42,10 @@ pub struct Settings {
     pub hint_enabled: bool,
     /// Launch with Windows (HKCU Run value).
     pub autostart: bool,
+    /// Voice activation: recording starts by itself when sustained speech is
+    /// heard (RMS above level_gate for VOICE_HOLD_MS). While on, the record
+    /// hotkey and PTT are muted; the widget click stays as the manual reserve.
+    pub voice_mode: bool,
 }
 
 impl Default for Settings {
@@ -63,6 +67,7 @@ impl Default for Settings {
             theme: None,
             hint_enabled: true,
             autostart: false,
+            voice_mode: false,
         }
     }
 }
@@ -158,6 +163,7 @@ impl Settings {
                 }
                 "hint_enabled" => s.hint_enabled = v == "true" || v == "1",
                 "autostart" => s.autostart = v == "true" || v == "1",
+                "voice_mode" => s.voice_mode = v == "true" || v == "1",
                 _ => {}
             }
         }
@@ -189,6 +195,13 @@ impl Settings {
         0.8 - 0.6 * self.mic_sens
     }
 
+    /// RMS level above which idle audio counts as the start of speech (voice
+    /// activation trigger): half the auto-stop gate with a noise floor, so
+    /// ordinary speech starts a recording without having to be shouted.
+    pub fn voice_gate(&self) -> f32 {
+        (0.24 * (1.0 - self.mic_sens) * 0.5).max(0.04)
+    }
+
     pub fn save(&self) {
         let t = std::time::Instant::now();
         let Some(p) = Settings::path() else {
@@ -198,7 +211,7 @@ impl Settings {
             let _ = std::fs::create_dir_all(dir);
         }
         let body = format!(
-            "hotkey={}\nptt={}\nautostop={}\nsounds={}\ngrace_ms={}\ncustom_grace_ms={}\nlang={}\nmic={}\nmic_sens={}\noverlay_x={}\noverlay_y={}\noverlay_visible={}\nlog_visible={}\ntheme={}\nhint_enabled={}\nautostart={}\n",
+            "hotkey={}\nptt={}\nautostop={}\nsounds={}\ngrace_ms={}\ncustom_grace_ms={}\nlang={}\nmic={}\nmic_sens={}\noverlay_x={}\noverlay_y={}\noverlay_visible={}\nlog_visible={}\ntheme={}\nhint_enabled={}\nautostart={}\nvoice_mode={}\n",
             self.hotkey,
             self.ptt,
             self.autostop,
@@ -219,6 +232,7 @@ impl Settings {
             },
             self.hint_enabled,
             self.autostart,
+            self.voice_mode,
         );
         if let Err(e) = std::fs::write(&p, body) {
             eprintln!("settings save failed: {e}");

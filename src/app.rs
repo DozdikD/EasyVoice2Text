@@ -37,6 +37,22 @@ static LOG_TX: std::sync::Mutex<Option<mpsc::Sender<String>>> = std::sync::Mutex
 pub static PTT: AtomicBool = AtomicBool::new(false);
 /// How long the captured hotkey combo stays visible on the widget, ms.
 const PREVIEW_MS: u64 = 1500;
+/// Voice activation: speech must accumulate this many above-gate samples
+/// (150 ms at 16 kHz) before it starts a recording — sample-count based, so
+/// chunk batches and frame pacing cannot skew it. Short clicks and cough-like
+/// bursts never reach it; a spoken word always does. The pre-roll covers the
+/// accumulated part, so a short hold only costs responsiveness, never audio.
+const VOICE_HOLD_SAMPLES: usize = 16_000 * 150 / 1000;
+/// Voice activation: silence longer than this (ms worth of samples) resets
+/// the accumulated run — pauses between syllables (up to this) do not.
+const VOICE_GAP_MS: u128 = 120;
+const VOICE_GAP_SAMPLES: usize = (16_000 * VOICE_GAP_MS / 1000) as usize;
+/// Voice activation: pre-roll kept in idle so the first word of the
+/// triggered recording is not clipped (seconds of 16 kHz mono).
+const PREROLL_SECS: f64 = 0.7;
+/// Voice activation: pause after a recording ends before the trigger can
+/// fire again — the tail of the user's own phrase must not re-trigger it.
+const VOICE_COOLDOWN_MS: u128 = 1000;
 
 /// UI mode of the widget.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -102,6 +118,14 @@ pub struct App {
     acc: Vec<Word>,
     eou_deadline: Option<Instant>,
     started_at: Option<Instant>,
+    /// Voice-activation trigger: rolling pre-roll of idle chunks (so the
+    /// first word is not clipped when speech starts the recording), the
+    /// accumulated above-gate run with its silence budget, and the
+    /// post-stop cooldown. All sample/Instant based, never frame based.
+    pub preroll: Vec<f32>,
+    pub voice_run: usize,
+    pub voice_gap: usize,
+    pub voice_cooldown: Option<Instant>,
     pub target_hwnd: AtomicUsize,
     pub level: f32,
     /// Smoothed mic level (per-frame lerp) for organic ring width and disc
@@ -139,6 +163,8 @@ pub struct App {
     pub ptt_anim: f32,
     pub autostop_anim: f32,
     pub sounds_anim: f32,
+    /// Animated knob position of the voice-activation switch (0..1).
+    pub voice_anim: f32,
     /// Animated segment indices of the segmented controls (pause, theme).
     pub seg_grace_anim: f32,
     pub seg_theme_anim: f32,
@@ -310,6 +336,10 @@ impl App {
             acc: Vec::new(),
             eou_deadline: None,
             started_at: None,
+            preroll: Vec::new(),
+            voice_run: 0,
+            voice_gap: 0,
+            voice_cooldown: None,
             target_hwnd: AtomicUsize::new(0),
             level: 0.0,
             lvl_smooth: 0.0,
@@ -329,6 +359,7 @@ impl App {
             ptt_anim: if settings.ptt { 1.0 } else { 0.0 },
             autostop_anim: if settings.autostop { 1.0 } else { 0.0 },
             sounds_anim: if settings.sounds { 1.0 } else { 0.0 },
+            voice_anim: if settings.voice_mode { 1.0 } else { 0.0 },
             seg_grace_anim: grace_choice as f32,
             seg_theme_anim: match settings.theme {
                 None => 0.0,
@@ -515,6 +546,13 @@ pub fn start_recording() {
     a.buf.clear();
     a.acc.clear();
     a.live_text.clear();
+    // Voice activation keeps a pre-roll of idle audio: prepend it so the
+    // word that triggered the recording is not clipped (also helps a manual
+    // start — the last moments before the click are kept).
+    if !a.preroll.is_empty() {
+        a.buf.extend_from_slice(&a.preroll);
+        a.preroll.clear();
+    }
     a.welcome_at = None;
     a.welcome_now = false;
     // Silence guard tied to the user's grace choice: no speech at all means
@@ -551,6 +589,11 @@ pub fn finish_recording() {
     // and a recreated window may reuse the same HWND value.
     a.ptt_rec = false;
     a.bubble_styled = None;
+    // Voice activation: the phrase just ended — hold the trigger off for a
+    // second so its own tail (or the paste click) cannot re-start recording.
+    a.voice_run = 0;
+    a.voice_gap = 0;
+    a.voice_cooldown = Some(Instant::now());
     let u = crate::i18n::ui(&a.settings.lang);
     if a.settings.sounds && let Some(s) = a.sfx.as_ref() {
         s.stop();
@@ -822,6 +865,11 @@ impl eframe::App for VoiceApp {
         // with the PTT snapshot taken at event time).
         while let Ok((ev, ptt)) = self.app.hotkey_rx.try_recv() {
             if ev.id == self.app.rec_hotkey.id() {
+                // Voice activation owns the start: the record hotkey (and
+                // with it PTT) goes silent. The widget click still works.
+                if self.app.settings.voice_mode {
+                    continue;
+                }
                 // Push-to-talk: record while held, stop on release. The
                 // `ptt_rec` flag covers a checkbox toggled between press and
                 // release — the hold that started a PTT recording still ends
@@ -994,8 +1042,46 @@ impl eframe::App for VoiceApp {
                 finish_recording();
             }
         } else {
-            // Idle or capture: drop audio.
-            while self.app.audio_rx.try_recv().is_ok() {}
+            // Idle or capture: drop audio — unless voice activation listens.
+            let listening =
+                self.app.settings.voice_mode && self.app.mode() != Mode::Capture;
+            while let Ok(chunk) = self.app.audio_rx.try_recv() {
+                if !listening {
+                    continue;
+                }
+                // Pre-roll ring: keep only the last PREROLL_SECS of audio.
+                let max = (16_000.0 * PREROLL_SECS) as usize;
+                self.app.preroll.extend_from_slice(&chunk);
+                if self.app.preroll.len() > max {
+                    self.app.preroll.drain(..self.app.preroll.len() - max);
+                }
+                // Sustained voice above the sensitivity gate starts the
+                // recording. The run counts samples (frame pacing cannot
+                // skew it); short silences inside speech eat the gap budget
+                // instead of resetting the run; the cooldown keeps the
+                // phrase's own tail from re-triggering it.
+                let rms = (chunk.iter().map(|s| (*s * *s) as f64).sum::<f64>()
+                    / chunk.len().max(1) as f64)
+                    .sqrt() as f32;
+                if rms > self.app.settings.voice_gate() {
+                    self.app.voice_gap = 0;
+                    self.app.voice_run += chunk.len();
+                    let cd_ok = match self.app.voice_cooldown {
+                        Some(t) => t.elapsed().as_millis() >= VOICE_COOLDOWN_MS,
+                        None => true,
+                    };
+                    if self.app.voice_run >= VOICE_HOLD_SAMPLES && cd_ok {
+                        self.app.voice_run = 0;
+                        start_recording();
+                    }
+                } else {
+                    self.app.voice_gap += chunk.len();
+                    if self.app.voice_gap > VOICE_GAP_SAMPLES {
+                        self.app.voice_run = 0;
+                        self.app.voice_gap = 0;
+                    }
+                }
+            }
         }
 
         // Keep the pulse animated while recording; run at frame rate during
@@ -1009,7 +1095,11 @@ impl eframe::App for VoiceApp {
             || self.app.welcome_at.is_some();
         ctx.request_repaint_after(Duration::from_millis(if animating {
             16
-        } else if self.app.mode() == Mode::Recording {
+        } else if self.app.mode() == Mode::Recording
+            // Voice activation listens in idle: wake at pulse rate so the
+            // trigger is evaluated near-real-time, not once a second.
+            || (self.app.settings.voice_mode && self.app.mode() == Mode::Idle)
+        {
             PULSE_MS
         } else {
             1000

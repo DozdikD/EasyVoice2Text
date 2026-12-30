@@ -595,11 +595,13 @@ pub fn draw_hint(a: &mut App, ctx: &Context) {
                 )
                 .show(ui, |ui| {
                     ui.centered_and_justified(|ui| {
-                        ui.label(
-                            egui::RichText::new(crate::i18n::ui(&a.settings.lang).gesture_hint)
-                                .color(fg)
-                                .size(12.0),
-                        );
+                        let u = crate::i18n::ui(&a.settings.lang);
+                        let hint = if a.settings.voice_mode {
+                            u.gesture_hint_voice
+                        } else {
+                            u.gesture_hint
+                        };
+                        ui.label(egui::RichText::new(hint).color(fg).size(12.0));
                     });
                 });
         },

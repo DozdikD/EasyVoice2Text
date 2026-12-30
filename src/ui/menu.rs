@@ -294,22 +294,38 @@ fn menu_body(a: &mut App, ui: &mut egui::Ui, ctx: &Context, close: &mut bool) {
     let u = crate::i18n::ui(&a.settings.lang);
     // --- Recording ---
     menu_section(ui, u.sec_recording);
-    if menu_button(ui, &crate::i18n::fill(u.change_hotkey, &[&a.rec_hotkey])) {
-        *close = true;
-        start_capture();
-    }
-    // Phone-style switch rows for the recording options.
-    let ptt_target = if a.settings.ptt { 1.0 } else { 0.0 };
-    a.ptt_anim = step_switch_anim(a.ptt_anim, ptt_target, ctx);
-    if toggle_row(ui, a.ptt_anim, u.ptt_label) {
-        a.settings.ptt = !a.settings.ptt;
+    // Voice activation: when on, it replaces the hotkey and PTT controls —
+    // sustained speech starts the recording by itself.
+    let vm_target = if a.settings.voice_mode { 1.0 } else { 0.0 };
+    a.voice_anim = step_switch_anim(a.voice_anim, vm_target, ctx);
+    if toggle_row(ui, a.voice_anim, u.voice_mode) {
+        a.settings.voice_mode = !a.settings.voice_mode;
         a.settings.save();
-        // Keep the watcher-thread mirror in sync (events carry the snapshot).
-        crate::app::PTT.store(a.settings.ptt, std::sync::atomic::Ordering::Relaxed);
+        a.voice_run = 0;
+        a.voice_gap = 0;
         crate::app::log_line(&crate::i18n::fill(
-            u.ptt_log,
-            &[&if a.settings.ptt { u.on } else { u.off }],
+            u.voice_mode_log,
+            &[&if a.settings.voice_mode { u.on } else { u.off }],
         ));
+    }
+    if !a.settings.voice_mode {
+        if menu_button(ui, &crate::i18n::fill(u.change_hotkey, &[&a.rec_hotkey])) {
+            *close = true;
+            start_capture();
+        }
+        // Phone-style switch rows for the recording options.
+        let ptt_target = if a.settings.ptt { 1.0 } else { 0.0 };
+        a.ptt_anim = step_switch_anim(a.ptt_anim, ptt_target, ctx);
+        if toggle_row(ui, a.ptt_anim, u.ptt_label) {
+            a.settings.ptt = !a.settings.ptt;
+            a.settings.save();
+            // Keep the watcher-thread mirror in sync (events carry the snapshot).
+            crate::app::PTT.store(a.settings.ptt, std::sync::atomic::Ordering::Relaxed);
+            crate::app::log_line(&crate::i18n::fill(
+                u.ptt_log,
+                &[&if a.settings.ptt { u.on } else { u.off }],
+            ));
+        }
     }
     let auto_target = if a.settings.autostop { 1.0 } else { 0.0 };
     a.autostop_anim = step_switch_anim(a.autostop_anim, auto_target, ctx);
