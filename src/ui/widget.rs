@@ -587,7 +587,10 @@ pub fn draw_widget(a: &mut App, ctx: &Context, ui: &mut egui::Ui) {
     // An absorbed click belongs to the open menu (it closes the menu
     // instead of toggling the recording): keep the flag so the hint
     // below does not count it as "looking at the hint" either.
-    let absorbed = std::mem::take(&mut a.menu_absorb);
+    // Consumed ONLY on the release frame (where `clicked` fires): the
+    // press frame that SET the flag must not eat it — an ungated take
+    // runs every frame and would swallow the flag before the release.
+    let absorbed = clicked && std::mem::take(&mut a.menu_absorb);
     if clicked && !a.drag_moved && !absorbed {
         toggle_recording();
     }
@@ -1082,6 +1085,14 @@ pub fn draw_update_status(a: &mut App, ctx: &Context) {
     );
     if dismiss {
         a.upd_status = None;
+        // A tag found while the status window was up reached only the
+        // badge (the toast gate drops it mid-run): give it the toast
+        // now, otherwise it would stay hidden until the next periodic
+        // check re-finds the same tag and the equality gate skips it.
+        if a.update.is_some() && a.update_toast_until.is_none() {
+            a.update_toast_until = Some(std::time::Instant::now());
+            a.update_toast_shown = false;
+        }
         // Bring the hidden windows back the way they were configured.
         // The recording exception applies again: a dictation that outlived
         // the status window keeps its disc on screen.

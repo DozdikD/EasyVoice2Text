@@ -707,6 +707,7 @@ pub fn start_recording() {
             // A failed start must not leave ptt_rec/toggle_hold armed: the
             // release event that would clear them may never come.
             a.ptt_rec = false;
+            a.ptt_hold_id = None;
             a.toggle_hold = false;
             // Voice mode retries on the NEXT loud chunk — without a cooldown
             // a persistently failing session (broken pack) would re-enter
@@ -789,6 +790,7 @@ pub fn finish_recording() {
     // the bubble's style cache too — the bubble window is about to close,
     // and a recreated window may reuse the same HWND value.
     a.ptt_rec = false;
+    a.ptt_hold_id = None;
     a.bubble_styled = None;
     // Voice activation: the phrase just ended — hold the trigger off for a
     // second so its own tail (or the paste click) cannot re-start recording.

@@ -307,7 +307,20 @@ fn fetch_zip(dir: &std::path::Path) -> Result<usize, String> {
         // A failed or truncated download must retry: a short file still
         // starts with the PK magic, so the magic check alone is not enough.
         let got = std::fs::metadata(&zip).map(|m| m.len()).unwrap_or(0) as usize;
-        if !status.success() || (size > 0 && got != size) {
+        if !status.success() {
+            last = format!("download failed ({got}/{size} bytes)");
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            continue;
+        }
+        if size > 0 && got != size {
+            // The asset can be replaced between the API call and the
+            // download: curl then writes a DIFFERENT-sized file and the
+            // stale `size` marks a perfectly valid download as broken.
+            // A bigger archive that lists cleanly is accepted on its own
+            // terms (the stale size is wrong, not the bytes).
+            if got > size && tar_lists(&zip) {
+                return Ok(got);
+            }
             last = format!("download failed ({got}/{size} bytes)");
             std::thread::sleep(std::time::Duration::from_secs(2));
             continue;
@@ -448,7 +461,7 @@ pub fn apply(_tag: &str, lang: &str) -> Result<(), String> {
     let bat = dir.join("relaunch.bat");
     std::fs::write(
         &bat,
-        b"@ping -n 3 127.0.0.1 >NUL & start \"\" \"%EV2T_EXE%\" & del /q \"%EV2T_OLD%\" 2>NUL\r\n",
+        b"@ping -n 3 127.0.0.1 >NUL & start \"\" \"%EV2T_EXE%\" & del /q \"%EV2T_OLD%\" 2>NUL & ping -n 3 127.0.0.1 >NUL & del /q \"%EV2T_OLD%\" 2>NUL\r\n",
     )
     .map_err(|e| e.to_string())?;
     // raw_arg: cmd parses the bat path itself; Rust's usual quoting would

@@ -139,7 +139,7 @@ pub fn set_autostart(on: bool) {
                     let mut cmd: Vec<u16> = "\"".encode_utf16().collect();
                     cmd.extend(exe.as_os_str().encode_wide());
                     cmd.extend("\"".encode_utf16().chain(std::iter::once(0)));
-                    RegSetValueExW(
+                    let rc = RegSetValueExW(
                         h,
                         name.as_ptr(),
                         0,
@@ -147,6 +147,12 @@ pub fn set_autostart(on: bool) {
                         cmd.as_ptr() as *const u8,
                         (cmd.len() * 2) as u32,
                     );
+                    // Same class of silent lie as current_exe failing: a
+                    // restricted HKCU would drop the entry without a trace.
+                    if rc != 0 {
+                        let u = crate::i18n::ui(&hook_lang());
+                        crate::app::log_line(&crate::i18n::fill(u.autostart_err, &[&rc]));
+                    }
                 }
                 Err(e) => {
                     let u = crate::i18n::ui(&hook_lang());
@@ -154,7 +160,13 @@ pub fn set_autostart(on: bool) {
                 }
             }
         } else {
-            RegDeleteValueW(h, name.as_ptr());
+            // ERROR_FILE_NOT_FOUND (2) on a missing value is the normal
+            // second-off case: idempotent off, nothing to report.
+            let rc = RegDeleteValueW(h, name.as_ptr());
+            if rc != 0 && rc != 2 {
+                let u = crate::i18n::ui(&hook_lang());
+                crate::app::log_line(&crate::i18n::fill(u.autostart_err, &[&rc]));
+            }
         }
         RegCloseKey(h);
     }
@@ -708,9 +720,14 @@ static HOOK_TICK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::n
 
 unsafe extern "system" fn kbd_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     unsafe {
-        HOOK_TICK.store(GetTickCount64(), std::sync::atomic::Ordering::Relaxed);
         if code >= 0 {
             let k = &*(lp as *const KBDLLHOOKSTRUCT);
+            // Only REAL key events mark the chain alive: the paste
+            // worker's injected Ctrl+V must not reset the quiet timer,
+            // or the capture fallback would stay muted behind the echo.
+            if (k.flags & LLKHF_INJECTED) == 0 {
+                HOOK_TICK.store(GetTickCount64(), std::sync::atomic::Ordering::Relaxed);
+            }
             if app().mode() == Mode::Capture {
                 // An injected event (the paste worker's own Ctrl+V) must
                 // REACH the target window: swallowing it would leave the
@@ -823,9 +840,13 @@ pub fn start_hook_thread(app_ptr: AppPtr, tx: mpsc::Sender<(u32, Modifiers)>, ct
                 && !TRAY_ICON_OK.load(std::sync::atomic::Ordering::Relaxed)
                 && tick.is_multiple_of(40u32 << tries.min(4))
             {
-                TRAY_ICON_TRIES.store(tries + 1, std::sync::atomic::Ordering::Relaxed);
                 let h = *TRAY_HWND.lock().unwrap_or_else(|e| e.into_inner());
+                // Count the attempt only when there IS a tray window to
+                // icon: create_tray failing (desktop-heap exhaustion) must
+                // not burn the six tries on windows that do not exist —
+                // the backoff schedule restarts once the window appears.
                 if h != 0 {
+                    TRAY_ICON_TRIES.store(tries + 1, std::sync::atomic::Ordering::Relaxed);
                     let icon = mic_icon();
                     if icon != 0 {
                         let u = crate::i18n::ui(&hook_lang());
