@@ -2,6 +2,13 @@
 
 All notable changes to this project, tagged in git (`vX.Y.Z`).
 
+## [1.5.2] - 2026-12-30
+
+- **Memory optimization**: the eframe renderer switched from wgpu/DX12 to
+  glow (OpenGL). Idle RAM dropped from ~375 MB to ~200 MB, and the working
+  set with the tinyasr model loaded from ~432 MB to ~240 MB. Transparency,
+  shadows and every window render exactly as before.
+
 ## [1.5.1] - 2026-12-30
 
 - **Minor bug fixes** (second audit pass):
