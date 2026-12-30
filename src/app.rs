@@ -53,6 +53,10 @@ const PREROLL_SECS: f64 = 0.7;
 /// Voice activation: pause after a recording ends before the trigger can
 /// fire again — the tail of the user's own phrase must not re-trigger it.
 const VOICE_COOLDOWN_MS: u128 = 1000;
+/// Voice activation + auto-stop on: fixed safety cap on a single recording
+/// (seconds). With auto-stop the recording always ends on silence, so the
+/// cap only guards against a never-ending stream of sound.
+const VOICE_AUTOSTOP_CAP_SECS: u32 = 90;
 
 /// UI mode of the widget.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -1037,17 +1041,23 @@ impl eframe::App for VoiceApp {
                     .app
                     .eou_deadline
                     .is_some_and(|d| Instant::now() >= d);
-            // The cap only guards the "talk forever" scenario (voice
-            // activation on, auto-stop off) — the same case the menu shows
-            // the length control for; elsewhere the recording always ends
-            // by hotkey or silence.
+            // The cap guards voice activation in both of its scenarios:
+            // with auto-stop off the recording is "talk forever", so the
+            // user-chosen length cap (menu row) cuts it; with auto-stop on
+            // a runaway dictation would otherwise never end, so a fixed
+            // 90 s safety cap applies. Hotkey/PTT recordings are uncapped.
             let cap = self.app.settings.voice_mode
-                && !self.app.settings.autostop
-                && self.app.settings.max_rec_secs > 0
-                && self
-                    .app
-                    .started_at
-                    .is_some_and(|t| t.elapsed().as_secs_f64() > self.app.settings.max_rec_secs as f64);
+                && {
+                    let cap_secs = if self.app.settings.autostop {
+                        VOICE_AUTOSTOP_CAP_SECS
+                    } else {
+                        self.app.settings.max_rec_secs
+                    };
+                    cap_secs > 0
+                        && self.app.started_at.is_some_and(|t| {
+                            t.elapsed().as_secs_f64() > cap_secs as f64
+                        })
+                };
             if auto_stop || cap {
                 finish_recording();
             }
