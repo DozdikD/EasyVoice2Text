@@ -2,6 +2,32 @@
 
 All notable changes to this project, tagged in git (`vX.Y.Z`).
 
+## [1.5.10] - 2026-12-31
+
+- **Sixth audit pass - 16 fixes**:
+  - tray: the first single click after a double-click could be swallowed
+    when the second click's release never arrived; the pending-toggle
+    flag and its timestamp are now one atomic instead of a racy pair;
+  - settings: the ini save is atomic (temp file + rename), so a crash
+    mid-write can no longer truncate the tail keys; a hand-edited
+    out-of-range pause preset is clamped instead of persisting forever;
+  - update checks: the release JSON parser keeps non-ASCII values
+    (Cyrillic tags, urls) intact instead of splitting them byte by
+    byte; version tags with a capital "V" are recognised; the
+    "not copied" counter no longer counts subdirectories;
+  - interface language is read through a synchronised mirror - no more
+    data race between the update-check thread and the menu;
+  - menu: the slide-in always lands on its exact anchor (a dropped
+    frame used to pin a residual offset); toggling voice activation
+    clears the stale pre-roll, toggling auto-stop re-arms the silence
+    deadline instead of stopping instantly when switched back on;
+  - bubble: a long welcome greeting is no longer clipped - the card
+    grows to fit the text;
+  - mic: the old and new stream no longer play side by side for a
+    moment on device switch (duplicated audio tail), and a zero-channel
+    device config cannot panic the resampler;
+  - the failed update status window no longer repaints at 60 fps.
+
 ## [1.5.9] - 2026-12-31
 
 - **Fifth audit pass — 35 fixes**:

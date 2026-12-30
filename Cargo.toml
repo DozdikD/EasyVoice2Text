@@ -1,6 +1,6 @@
 [package]
 name = "easyvoice2text"
-version = "1.5.9"
+version = "1.5.10"
 edition = "2024"
 description = "Voice dictation for Windows and OpenCode TUI: hotkey, mic, local tinyasr, auto-paste"
 license = "MIT"
