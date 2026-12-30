@@ -158,8 +158,10 @@ pub fn apply(_tag: &str) -> Result<(), String> {
         "ping -n 3 127.0.0.1 >NUL & start \"\" \"{}\"",
         exe.display()
     );
-    cmd("cmd")
-        .args(["/C", &cmdline])
+    // raw_arg: cmd parses the whole line itself; Rust's usual quoting
+    // would escape the inner quotes as \" and start would choke on them.
+    let mut c = cmd("cmd");
+    c.raw_arg("/C").raw_arg(&cmdline)
         .spawn()
         .map_err(|e| e.to_string())?;
     Ok(())
