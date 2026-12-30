@@ -666,7 +666,7 @@ fn menu_body(a: &mut App, ui: &mut egui::Ui, ctx: &Context, close: &mut bool) {
     // A real button like all the others; when a newer release is known a
     // green "new version" pill is painted inside its right edge (the whole
     // button is the click target). Without an update the button stays
-    // disabled ("no updates"); the check only runs at launch.
+    // disabled ("no updates"); the check runs at launch and every 30 min.
     let has_upd = a.update.is_some();
     // Inactive (grey label) until a newer release is known; the click is
     // guarded below, so the frame stays the usual rounded glass button.
