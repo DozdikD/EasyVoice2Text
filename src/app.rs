@@ -1036,6 +1036,11 @@ impl eframe::App for VoiceApp {
             }
             if level_n > 0 {
                 self.app.level = ((level_sum / level_n as f64).sqrt() as f32 * 4.0).clamp(0.0, 1.0);
+            } else {
+                // No audio this frame (device starved): decay the level so
+                // silence still arms the end-of-utterance timer instead of
+                // freezing the ring at the last loud value.
+                self.app.level *= 0.5;
             }
             // Silence timer tied to the user's grace choice: voice pauses
             // the countdown, silence arms it — the pause counts from the

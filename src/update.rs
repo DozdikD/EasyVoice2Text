@@ -138,8 +138,9 @@ fn zip_asset(body: &str) -> Option<(String, usize)> {
                 .unwrap_or(0);
             return Some((u, size));
         }
-        off += i + 21;
-        rest = &rest[i + 21..];
+        // The key literal is 22 bytes incl. both quotes: skip it whole.
+        off += i + 22;
+        rest = &rest[i + 22..];
     }
     None
 }

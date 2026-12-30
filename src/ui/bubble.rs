@@ -77,12 +77,14 @@ pub fn draw_bubble(a: &mut App, ctx: &Context) {
     } else {
         (fill, stroke)
     };
-    let text = if welcome {
-        crate::i18n::fill(u.welcome, &[&a.user_name])
+    // Cow: the static "listening" label is borrowed, not re-allocated on
+    // every recorded frame.
+    let text: std::borrow::Cow<str> = if welcome {
+        crate::i18n::fill(u.welcome, &[&a.user_name]).into()
     } else if empty {
-        u.listening.to_string()
+        u.listening.into()
     } else {
-        a.live_text.trim().to_string()
+        a.live_text.trim().to_string().into()
     };
     let mut measured: Option<f32> = None;
     // Welcome toast: measure the line up front (wrap width is known: the
@@ -95,7 +97,7 @@ pub fn draw_bubble(a: &mut App, ctx: &Context) {
         let wrap_w = (W - 24.0).max(40.0);
         let gal = ctx.fonts_mut(|f| {
             f.layout(
-                text.clone(),
+                text.to_string(),
                 egui::FontId::new(
                     17.0,
                     egui::FontFamily::Name("Segoe UI Semibold".into()),
@@ -142,7 +144,7 @@ pub fn draw_bubble(a: &mut App, ctx: &Context) {
                     // system accent colour, the rest in the card text colour.
                     let (pre, suf) = match u.welcome.split_once("{}") {
                         Some((p, s)) => (p.to_string(), s.to_string()),
-                        None => (text.clone(), String::new()),
+                        None => (text.to_string(), String::new()),
                     };
                     // Entrance fades the card in (frame alpha above); once
                     // it settles the greeting types itself out char by
@@ -229,7 +231,7 @@ pub fn draw_bubble(a: &mut App, ctx: &Context) {
                         .show(ui, |ui| {
                             ui.add(
                                 egui::Label::new(
-                                    egui::RichText::new(text.as_str()).size(15.0).color(c),
+                                    egui::RichText::new(&*text).size(15.0).color(c),
                                 )
                                 .wrap(),
                             );

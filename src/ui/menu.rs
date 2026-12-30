@@ -617,11 +617,16 @@ fn menu_body(a: &mut App, ui: &mut egui::Ui, ctx: &Context, close: &mut bool) {
     );
     // Knob: white disc, same as the switch rows.
     p.circle(egui::pos2(knob_x, cy), 9.0, Color32::WHITE, egui::Stroke::NONE);
+    // Track the pointer while interacting, but persist only once when the
+    // interaction ends — saving per dragged frame rewrites the ini ~60
+    // times a second.
     if (resp.dragged() || resp.clicked())
         && let Some(hp) = resp.interact_pointer_pos()
     {
         let nt = ((hp.x - x0) / (x1 - x0)).clamp(0.0, 1.0);
         a.settings.mic_sens = nt;
+    }
+    if resp.drag_stopped() || resp.clicked() {
         a.settings.save();
     }
 
