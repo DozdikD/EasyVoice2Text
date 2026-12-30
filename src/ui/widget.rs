@@ -732,7 +732,8 @@ pub fn draw_update_status(a: &mut App, ctx: &Context) {
                     Some(*done as f32 / *total as f32),
                 )
             } else {
-                (u.upd_dl.to_string(), None)
+                // Size unknown yet: plain label, no bar.
+                (u.upd_dl.replace(" {}", "").replace("{}", ""), None)
             }
         }
         crate::update::Stage::Unpack => (u.upd_unpack.to_string(), None),

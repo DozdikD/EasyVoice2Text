@@ -130,7 +130,12 @@ fn zip_asset(body: &str) -> Option<(String, usize)> {
         if let Some(u) = json_str(&rest[i..], "\"browser_download_url\":")
             && u.ends_with(".zip")
         {
-            let size = json_num(&body[off + i..], "\"size\":").unwrap_or(0);
+            // The asset's "size" field sits BEFORE its download url in the
+            // GitHub JSON, so search backwards from the url position.
+            let size = body[..off + i]
+                .rfind("\"size\":")
+                .and_then(|k| json_num(&body[k..], "\"size\":"))
+                .unwrap_or(0);
             return Some((u, size));
         }
         off += i + 21;
