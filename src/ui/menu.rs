@@ -665,40 +665,41 @@ fn menu_body(a: &mut App, ui: &mut egui::Ui, ctx: &Context, close: &mut bool) {
     // a newer release; clicking either the button or the badge applies it.
     // With no update known the button runs a manual check instead.
     let has_upd = a.update.is_some();
-    let avail = ui.available_width();
-    let badge_w = if has_upd { 108.0 } else { 0.0 };
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 8.0;
-        let btn_w = (avail - badge_w - 8.0).max(60.0);
-        let clicked = ui
-            .add_sized(egui::vec2(btn_w, 34.0), egui::Button::new(u.update))
-            .clicked();
-        let clicked = if has_upd {
-            let pill = egui::Frame::new()
-                .fill(Color32::from_rgb(35, 134, 54))
-                .corner_radius(egui::CornerRadius::same(10))
-                .inner_margin(egui::Margin::symmetric(10, 5))
-                .show(ui, |ui| {
-                    ui.label(
-                        egui::RichText::new(u.update_badge)
-                            .size(12.0)
-                            .color(Color32::WHITE),
-                    )
-                })
-                .response
-                .clicked();
-            clicked || pill
+    let clicked = egui::Frame::new()
+        .fill(ui.visuals().widgets.noninteractive.bg_fill)
+        .stroke(ui.visuals().widgets.noninteractive.bg_stroke)
+        .corner_radius(ui.visuals().widgets.noninteractive.corner_radius)
+        .inner_margin(egui::Margin::symmetric(12, 8))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.add_space(4.0);
+                ui.label(egui::RichText::new(u.update).size(14.0));
+                if has_upd {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        egui::Frame::new()
+                            .fill(Color32::from_rgb(35, 134, 54))
+                            .corner_radius(egui::CornerRadius::same(10))
+                            .inner_margin(egui::Margin::symmetric(10, 4))
+                            .show(ui, |ui| {
+                                ui.label(
+                                    egui::RichText::new(u.update_badge)
+                                        .size(12.0)
+                                        .color(Color32::WHITE),
+                                );
+                            });
+                    });
+                }
+            });
+        })
+        .response
+        .clicked();
+    if clicked {
+        if has_upd {
+            crate::app::do_update(a);
         } else {
-            clicked
-        };
-        if clicked {
-            if has_upd {
-                crate::app::do_update(a);
-            } else {
-                crate::app::check_update(a);
-            }
+            crate::app::check_update(a);
         }
-    });
+    }
     if menu_button(ui, if hide { u.hide_mic } else { u.show_mic }) {
         *close = true;
         a.settings.overlay_visible = !hide;
