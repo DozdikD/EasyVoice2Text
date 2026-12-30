@@ -666,17 +666,19 @@ fn menu_body(a: &mut App, ui: &mut egui::Ui, ctx: &Context, close: &mut bool) {
     // button is the click target). Without an update the button runs a
     // manual check instead.
     let has_upd = a.update.is_some();
-    // Inactive (grey, no hover/click) until a newer release is known: the
-    // button only ever means "apply the update".
-    let mut btn = egui::Button::new(if has_upd {
+    // Inactive (grey label) until a newer release is known; the click is
+    // guarded below, so the frame stays the usual rounded glass button.
+    let label = if has_upd {
         egui::RichText::new(u.update).strong()
     } else {
-        egui::RichText::new(u.update).weak()
-    });
+        egui::RichText::new(u.update_none).color(ui.visuals().weak_text_color())
+    };
+    let resp = ui.add_sized(egui::vec2(ui.available_width(), 34.0), egui::Button::new(label));
     if !has_upd {
-        btn = btn.sense(egui::Sense::hover());
+        // Inactive: keep the arrow cursor (the button widget would install
+        // the pointing hand on hover).
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Default);
     }
-    let resp = ui.add_sized(egui::vec2(ui.available_width(), 34.0), btn);
     if has_upd {
         let galley = ui.painter().layout_no_wrap(
             u.update_badge.to_string(),
