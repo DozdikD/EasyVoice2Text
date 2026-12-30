@@ -264,6 +264,11 @@ fn fetch_zip(dir: &std::path::Path) -> Result<usize, String> {
     // releases/latest endpoint can serve a cached body with zero assets for
     // a few seconds.
     for _attempt in 0..8 {
+        // Re-create the directory every attempt: another process's apply()
+        // sweep can delete it wholesale while it is still empty (two
+        // profiles updating at once), and without this every retry would
+        // then fail on a missing path.
+        let _ = std::fs::create_dir_all(dir);
         // A network hiccup on the API call itself must not end the whole
         // fetch: retry like the other failure modes below.
         let Some(body) = curl(&["-sL", "--max-time", "15", API]) else {

@@ -191,6 +191,10 @@ pub fn draw_menu(a: &mut App, ctx: &Context) {
         a.menu_open = false;
         a.menu_at = None;
         a.menu_ready = false;
+        // Hide the window THIS frame: the viewport was already marked used
+        // by show_viewport_immediate, so the pass-end GC leaves it on
+        // screen until the next frame (a one-frame orphan).
+        set_menu_visible(ctx, false);
         // Drop the style cache: a recreated window may reuse the same HWND
         // value, and the early-return would skip LWA_ALPHA/DWM/NCCALCSIZE.
         a.menu_styled = None;
@@ -500,6 +504,9 @@ fn menu_body(a: &mut App, ui: &mut egui::Ui, ctx: &Context, close: &mut bool) {
         )
         .width(combo_w)
         .show_ui(ui, |ui| {
+            // Long language names wrap instead of truncating (same as the
+            // mic picker below).
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
             for (i, o) in lang_labels.iter().enumerate() {
                 ui.selectable_value(&mut idx, i, o);
             }

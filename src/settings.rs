@@ -388,6 +388,9 @@ impl Settings {
         let tmp = p.with_extension(format!("{}.tmp", std::process::id()));
         let r = std::fs::write(&tmp, &body).and_then(|_| std::fs::rename(&tmp, &p));
         if let Err(e) = r {
+            // A failed rename leaves the temp file behind (a blocked ini
+            // would accumulate one per pid forever): drop it.
+            let _ = std::fs::remove_file(&tmp);
             // eprintln goes nowhere under the windows subsystem; the log
             // window is the only place a save failure can surface.
             crate::app::log_line(&format!("settings save failed: {e}"));

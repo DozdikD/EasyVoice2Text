@@ -1303,7 +1303,18 @@ impl eframe::App for VoiceApp {
                         .duration_since(UNIX_EPOCH)
                         .map(|d| d.as_millis() as u64)
                         .unwrap_or(0);
-                    let since = PASTE_WAIT_SINCE.fetch_max(now_ms, Ordering::Relaxed);
+                    // Stamp the clock ONCE, on the first frame that sees a
+                    // pending worker: a per-frame fetch_max renews the
+                    // budget every frame, so the 2 s cap would never fire
+                    // for a wedged worker — the very case the cap exists
+                    // for (a clipboard COM deadlock).
+                    let _ = PASTE_WAIT_SINCE.compare_exchange(
+                        u64::MAX,
+                        now_ms,
+                        Ordering::Relaxed,
+                        Ordering::Relaxed,
+                    );
+                    let since = PASTE_WAIT_SINCE.load(Ordering::Relaxed);
                     if since == u64::MAX || now_ms - since < 2000 {
                         ctx.request_repaint();
                         return;
@@ -1523,6 +1534,12 @@ impl eframe::App for VoiceApp {
                         // into the pre-roll that start_recording just
                         // consumed.
                         break;
+                    } else if !cd_ok {
+                        // The cooldown is still eating the previous
+                        // phrase's tail: a run accumulated on the tail
+                        // must not fire instantly at expiry — require a
+                        // fresh hold of real speech after it.
+                        self.app.voice_run = 0;
                     }
                 } else {
                     self.app.voice_gap += chunk.len();

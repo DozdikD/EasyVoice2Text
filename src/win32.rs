@@ -124,7 +124,12 @@ pub fn set_autostart(on: bool) {
     let name = widestr(APP_NAME);
     unsafe {
         let mut h = std::ptr::null_mut();
-        if RegOpenKeyExW(HKEY_CURRENT_USER, path.as_ptr(), 0, KEY_SET_VALUE, &mut h) != 0 {
+        let open_rc = RegOpenKeyExW(HKEY_CURRENT_USER, path.as_ptr(), 0, KEY_SET_VALUE, &mut h);
+        if open_rc != 0 {
+            // Same silent-lie class as the write failures below: a
+            // restricted HKCU would drop autostart without a trace.
+            let u = crate::i18n::ui(&hook_lang());
+            crate::app::log_line(&crate::i18n::fill(u.autostart_err, &[&open_rc]));
             return;
         }
         if on {
