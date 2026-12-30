@@ -28,7 +28,14 @@ pub fn draw_bubble(a: &mut App, ctx: &Context) {
     // bubble must not float over it. Hide via the viewport command, not a
     // bare return: the viewport keeps its last frame otherwise.
     if a.upd_status.is_some() {
-        ctx.send_viewport_cmd_to(bubble_vp(), ViewportCommand::Visible(false));
+        // Guard: once the status window opens the bubble window is
+        // destroyed; commanding a never-shown viewport would materialise
+        // an untitled state that the status window's nested pass emits as
+        // a titleless window every update frame (same class as
+        // set_hint_visible's guard).
+        if crate::win32::glass_window_exists(BUBBLE_TITLE) {
+            ctx.send_viewport_cmd_to(bubble_vp(), ViewportCommand::Visible(false));
+        }
         return;
     }
     // Back from a hidden status window: make sure the viewport is shown.

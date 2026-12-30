@@ -622,20 +622,29 @@ pub fn draw_update_toast(a: &mut App, ctx: &Context) {
     let vp = egui::ViewportId::from_hash_of("v2t_upd");
     // Every non-drawing path hides the viewport with a command, not a bare
     // return: an immediate viewport keeps its last frame otherwise (same
-    // orphan class as the bubble/status windows).
+    // orphan class as the bubble/status windows). The command goes only
+    // while the toast window exists: a never-shown viewport would
+    // materialise an untitled state that the status window's nested pass
+    // emits as a titleless window every update frame (same class as
+    // set_hint_visible's guard).
+    let hide = || {
+        if crate::win32::glass_window_exists("v2t_upd") {
+            ctx.send_viewport_cmd_to(vp, ViewportCommand::Visible(false));
+        }
+    };
     if a.upd_status.is_some() {
         // The status window owns the screen while an update runs.
-        ctx.send_viewport_cmd_to(vp, ViewportCommand::Visible(false));
+        hide();
         return;
     }
     let Some(tag) = a.update.clone() else {
-        ctx.send_viewport_cmd_to(vp, ViewportCommand::Visible(false));
+        hide();
         return;
     };
     let until = match a.update_toast_until {
         Some(t) => t,
         None => {
-            ctx.send_viewport_cmd_to(vp, ViewportCommand::Visible(false));
+            hide();
             return;
         }
     };
@@ -646,13 +655,13 @@ pub fn draw_update_toast(a: &mut App, ctx: &Context) {
         a.update_toast_until = Some(
             std::time::Instant::now() + std::time::Duration::from_secs(20),
         );
-        ctx.send_viewport_cmd_to(vp, ViewportCommand::Visible(false));
+        hide();
         ctx.request_repaint();
         return;
     }
     if until.elapsed().as_secs_f32() > 20.0 {
         a.update_toast_until = None;
-        ctx.send_viewport_cmd_to(vp, ViewportCommand::Visible(false));
+        hide();
         return;
     }
     ctx.send_viewport_cmd_to(vp, ViewportCommand::Visible(true));

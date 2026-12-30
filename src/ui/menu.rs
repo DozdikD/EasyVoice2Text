@@ -20,7 +20,13 @@ fn menu_vp() -> egui::ViewportId {
 /// hides the root window, which stops eframe's passes: an orphaned menu
 /// viewport would stay on screen forever, so the hide paths call this.
 pub fn set_menu_visible(ctx: &Context, on: bool) {
-    ctx.send_viewport_cmd_to(menu_vp(), ViewportCommand::Visible(on));
+    // Only while the menu window exists: a command to a never-shown
+    // viewport materialises a default untitled state, which another
+    // viewport's nested immediate pass would emit as a brief titleless
+    // window (same class as set_hint_visible's guard).
+    if crate::win32::glass_window_exists(MENU_TITLE) {
+        ctx.send_viewport_cmd_to(menu_vp(), ViewportCommand::Visible(on));
+    }
 }
 
 /// Width of the settings menu window in points.
