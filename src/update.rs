@@ -250,10 +250,14 @@ pub fn apply(_tag: &str) -> Result<(), String> {
         }
     }
     // The swap succeeded: drop the rollback copy, it is not needed anymore.
+    // The running process still holds its image, so the direct delete can
+    // fail with a sharing violation; the delayed cmd line retries after the
+    // restart, when no holder is left.
     let _ = std::fs::remove_file(&old);
     let cmdline = format!(
-        "ping -n 3 127.0.0.1 >NUL & start \"\" \"{}\"",
-        exe.display()
+        "ping -n 3 127.0.0.1 >NUL & start \"\" \"{}\" & del /q \"{}\" 2>NUL",
+        exe.display(),
+        old.display()
     );
     send_stage(Stage::Restart);
     // raw_arg: cmd parses the whole line itself; Rust's usual quoting
