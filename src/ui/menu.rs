@@ -807,6 +807,12 @@ fn menu_body(a: &mut App, ui: &mut egui::Ui, ctx: &Context, close: &mut bool) {
         // Collapse to the tray: the console hides with the widget.
         set_widget_visible(ctx, !hide || rec);
         set_log_visible(ctx, !hide);
+        // Mirror the visibility this path just applied: the generic
+        // vis-sync below would otherwise see the stale Some(true) and
+        // arm a collapse animation on an already-hidden root — 60 fps of
+        // logic frames in the tray with nothing to animate until the
+        // next restore clears the flag.
+        a.vis_synced = Some(!hide || rec);
         if hide {
             // The root hides this very frame and eframe runs no further
             // pass: close the menu window here, or it stays orphaned.

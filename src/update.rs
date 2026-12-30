@@ -72,7 +72,13 @@ fn ver(s: &str) -> Option<(u32, u32, u32)> {
     let s = s.trim().split('-').next().unwrap_or("");
     let mut p = s.trim_start_matches(['v', 'V']).split('.');
     let a = p.next()?.trim().parse().ok()?;
-    let b = p.next()?.trim().parse().ok()?;
+    // A one-component tag ("v1") reads as 1.0: like the two-component
+    // case below, failing the whole check on it would pin the app to
+    // the latest release forever.
+    let b = p
+        .next()
+        .and_then(|x| x.trim().parse().ok())
+        .unwrap_or(0);
     // A two-component tag ("v1.6") reads as .0: failing the whole check
     // on it would pin the app to the latest release forever.
     let c = p

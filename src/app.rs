@@ -671,6 +671,8 @@ pub fn do_update(a: &mut App) {
     let lang = a.settings.lang.clone();
     // The status window appears right away; the worker reports each stage.
     a.upd_status = Some(crate::update::Stage::Download(0, 0));
+    // Fresh download: drop the previous run's speed/ETA cache.
+    crate::ui::widget::reset_dl_cache();
     std::thread::spawn(move || {
         match crate::update::apply(&tag, &lang) {
             // Success: apply() reported Stage::Restart, which arms quit_at
@@ -951,8 +953,13 @@ impl eframe::App for VoiceApp {
                 // The generic vis-sync below skips an already-synced state,
                 // so the hint needs restoring here as well.
                 ui::shared::set_hint_visible(ctx, true);
-                self.app.spawn_at = Some(Instant::now());
-                self.app.spawn_arm = 0;
+                // The disc may already be on screen (mid-dictation the rec
+                // contract keeps it visible): replaying the spawn would
+                // pop a resting disc away and back.
+                if self.app.mode() != Mode::Recording {
+                    self.app.spawn_at = Some(Instant::now());
+                    self.app.spawn_arm = 0;
+                }
                 self.app.collapse_at = None;
                 self.app.collapse_base = None;
             }

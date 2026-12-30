@@ -626,6 +626,17 @@ pub fn hide_update_toast(ctx: &Context) {
 /// gestures. Shown at every launch (after the welcome toast), dismissed by
 /// the first widget click or after 5 s.
 pub fn draw_hint(a: &mut App, ctx: &Context) {
+    // The status window owns the screen while an update runs: the hint
+    // must not float beside the hidden disc over it. The status window
+    // keeps the root pass alive, so without this gate the hint
+    // resurrects until its 5 s timeout (same orphan class as the
+    // toast/bubble guards).
+    if a.upd_status.is_some() {
+        if crate::win32::glass_window_exists("v2t_hint") {
+            crate::ui::shared::set_hint_visible(ctx, false);
+        }
+        return;
+    }
     if a.hint_done || a.welcome_at.is_some() {
         // The restore paths re-command the hint visible unconditionally
         // (set_hint_visible(true)): hide it again here while the window
@@ -810,7 +821,13 @@ pub fn draw_update_toast(a: &mut App, ctx: &Context) {
         (wr.min.x - 8.0 - w).max(screen.min.x + 4.0)
     };
     // Below the widget's band: never over the mic glyph or the hint.
-    let y = (wr.max.y + 8.0).clamp(screen.min.y + 4.0, screen.max.y - h - 4.0);
+    // Near the screen bottom there is no room below — flip above the
+    // widget instead; a clamped y would land INSIDE the widget's band.
+    let y = if wr.max.y + 8.0 + h <= screen.max.y {
+        wr.max.y + 8.0
+    } else {
+        (wr.min.y - 8.0 - h).max(screen.min.y + 4.0)
+    };
     let mut builder = egui::ViewportBuilder::default()
         .with_title("v2t_upd")
         .with_decorations(false)
@@ -879,6 +896,13 @@ static DL_HIST: std::sync::Mutex<Option<(std::time::Instant, usize)>> =
 /// Last computed speed/ETA line. Kept between frames so the label does not
 /// blink on the ticks without progress; the window size stays fixed anyway.
 static DL_LINE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// Reset the download speed/ETA cache: a new update starts at Download and
+/// the previous run's line would otherwise show for the first frames.
+pub fn reset_dl_cache() {
+    *DL_HIST.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    *DL_LINE.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
 
 /// Status window of a running update: the current stage label plus a
 /// download progress bar. Centered on screen; it stays up until the app

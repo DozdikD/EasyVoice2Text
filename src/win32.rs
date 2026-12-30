@@ -391,7 +391,13 @@ fn subclass_glass_window(h: HWND) {
     // process lifetime (one more stale entry per recreated glass window).
     map.retain(|&k, _| unsafe { IsWindow(k as HWND) } != 0);
     let orig = unsafe { SetWindowLongPtrW(h, GWL_WNDPROC, my_proc) };
-    map.insert(key, unsafe { std::mem::transmute::<isize, WNDPROC>(orig) });
+    // A zero return means the set FAILED and the wndproc is untouched:
+    // storing null as the "original" would make the subclass proc fall
+    // through to DefWindowProc on every message, silently dropping winit's
+    // handling (and the NCCALCSIZE fix) instead.
+    if orig != 0 {
+        map.insert(key, unsafe { std::mem::transmute::<isize, WNDPROC>(orig) });
+    }
     drop(guard);
     frame_changed(key);
 }
@@ -857,7 +863,13 @@ pub fn start_hook_thread(app_ptr: AppPtr, tx: mpsc::Sender<(u32, Modifiers)>, ct
             // so hotkey capture never depends on the hook staying alive.
             let cap = crate::app::APP.with(|c| unsafe { (*c.get()).mode() }) == Mode::Capture;
             if cap && !prev_cap {
-                last = [false; 255];
+                // Seed from the CURRENT key states: keys already held when
+                // capture starts (the hotkey combo's own modifiers, most
+                // often) must not read as fresh transitions — the poll
+                // would otherwise send them into the captured combo.
+                for vk in 0..=254i32 {
+                    last[vk as usize] = key_down(vk);
+                }
             }
             prev_cap = cap;
             // Only when the hook has gone quiet: with a live chain both
