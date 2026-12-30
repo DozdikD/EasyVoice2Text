@@ -239,6 +239,8 @@ pub fn apply(_tag: &str) -> Result<(), String> {
             }
         }
     }
+    // The swap succeeded: drop the rollback copy, it is not needed anymore.
+    let _ = std::fs::remove_file(&old);
     let cmdline = format!(
         "ping -n 3 127.0.0.1 >NUL & start \"\" \"{}\"",
         exe.display()
