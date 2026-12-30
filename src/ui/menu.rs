@@ -623,7 +623,10 @@ fn menu_body(a: &mut App, ui: &mut egui::Ui, ctx: &Context, close: &mut bool) {
     if (resp.dragged() || resp.clicked())
         && let Some(hp) = resp.interact_pointer_pos()
     {
-        let nt = ((hp.x - x0) / (x1 - x0)).clamp(0.0, 1.0);
+        // The guard keeps a too-narrow row (long localization) from
+        // dividing by zero or a negative span: NaN would poison the
+        // value and invert the hit rect.
+        let nt = ((hp.x - x0) / (x1 - x0).max(1.0)).clamp(0.0, 1.0);
         a.settings.mic_sens = nt;
     }
     if resp.drag_stopped() || resp.clicked() {
@@ -725,6 +728,7 @@ fn menu_body(a: &mut App, ui: &mut egui::Ui, ctx: &Context, close: &mut bool) {
             set_widget_visible(ctx, false);
             set_log_visible(ctx, false);
             set_hint_visible(ctx, false);
+            crate::ui::bubble::set_bubble_visible(ctx, false);
         }
     }
     if menu_button(ui, if hide { u.hide_mic } else { u.show_mic }) {

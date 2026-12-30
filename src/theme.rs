@@ -155,12 +155,28 @@ pub fn install_fonts(ctx: &Context) {
     if !have {
         return;
     }
-    let reg = "v2t.reg".to_owned();
-    let sb = "v2t.semibold".to_owned();
+    // egui panics when a family references a font_data key that was never
+    // loaded (a trimmed Windows may ship SegUIVar.ttf only), so every
+    // family insert names a key that is actually present: regular prefers
+    // the static regular face, semibold the static bold one, and the
+    // variable font covers both roles as the fallback.
+    let loaded = |k: &str| defs.font_data.contains_key(k);
+    let reg = ["v2t.reg", "v2t.var", "v2t.semibold"]
+        .into_iter()
+        .find(|k| loaded(k))
+        .unwrap_or("v2t.var")
+        .to_owned();
+    let sb = ["v2t.semibold", "v2t.var", "v2t.reg"]
+        .into_iter()
+        .find(|k| loaded(k))
+        .unwrap_or(&reg)
+        .to_owned();
     defs.families
-        .insert(egui::FontFamily::Name("Segoe UI".into()), vec![reg.clone()]);
-    defs.families
-        .insert(egui::FontFamily::Name("Segoe UI Semibold".into()), vec![sb.clone()]);
+        .insert(egui::FontFamily::Name("Segoe UI".into()), vec![reg]);
+    defs.families.insert(
+        egui::FontFamily::Name("Segoe UI Semibold".into()),
+        vec![sb],
+    );
     // Our faces go first; egui's built-ins remain as glyph fallbacks.
     let mut chain: Vec<String> = Vec::new();
     for key in ["v2t.var", "v2t.reg", "v2t.semibold"] {

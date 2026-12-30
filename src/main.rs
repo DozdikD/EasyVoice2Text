@@ -80,7 +80,7 @@ fn main() {
         ..Default::default()
     };
 
-    eframe::run_native(
+    let run = eframe::run_native(
         "EasyVoice2Text",
         options,
         Box::new(move |cc| {
@@ -155,6 +155,10 @@ fn main() {
             }
             Ok(boxed)
         }),
-    )
-    .expect("eframe failed");
+    );
+    // Under the windows subsystem a panic would vanish: surface the
+    // failure in a message box, like the model-load error above.
+    if let Err(e) = run {
+        win32::error_box(&format!("eframe failed: {e}"));
+    }
 }

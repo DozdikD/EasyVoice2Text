@@ -114,8 +114,8 @@ pub struct App {
     /// Capture keys forwarded from the hook thread (vk code + modifiers
     /// read on the hook thread at the moment of the event).
     pub key_rx: mpsc::Receiver<(u32, Modifiers)>,
-    /// Update-check results from the worker thread: a newer release tag,
-    /// or an empty string meaning "up to date" (manual checks only).
+    /// Update-check results from the worker thread: a newer release tag
+    /// (the check only sends when there is one; failures log instead).
     update_rx: mpsc::Receiver<String>,
     /// Update-pipeline stages from the worker thread (status window).
     update_status_rx: mpsc::Receiver<crate::update::Stage>,
@@ -320,6 +320,13 @@ impl App {
             .iter()
             .position(|&m| m == settings.grace_ms)
             .unwrap_or(GRACE_CHOICES_MS.len()) as u8;
+        // An off-preset legacy value (the old 7 s preset, a hand-edited
+        // ini) lands on the custom segment: adopt it into custom_grace_ms,
+        // the field that segment shows and edits, or the menu would
+        // display the stale custom default while the old value applies.
+        if !GRACE_CHOICES_MS.contains(&settings.grace_ms) {
+            settings.custom_grace_ms = settings.grace_ms;
+        }
         // A stale/foreign language code would panic every session: fall back
         // to Russian when the loaded pack carries it, else to its first
         // language.
@@ -777,7 +784,9 @@ impl eframe::App for VoiceApp {
                 self.app.settings.save();
                 self.app.vis_synced = Some(true);
                 ui::shared::set_widget_visible(ctx, true);
-                ui::shared::set_log_visible(ctx, true);
+                // The console follows its own setting, like every other
+                // restore path: a console closed with X stays closed.
+                ui::shared::set_log_visible(ctx, self.app.settings.log_visible);
                 // The generic vis-sync below skips an already-synced state,
                 // so the hint needs restoring here as well.
                 ui::shared::set_hint_visible(ctx, true);
@@ -900,6 +909,9 @@ impl eframe::App for VoiceApp {
         // Escape closes the settings menu (the LL hook swallows keys during
         // hotkey capture, so the two never conflict).
         if self.app.menu_open && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            // Save here as well: Esc while the pointer still drags the
+            // mic-sensitivity slider never fires its drag_stopped save.
+            self.app.settings.save();
             self.app.menu_open = false;
             self.app.menu_at = None;
             self.app.menu_base = None;
@@ -1068,7 +1080,9 @@ impl eframe::App for VoiceApp {
                         }
                         _ => false,
                     };
-                    if has_words {
+                    // Same `ptt_rec` guard as the start and timer gates:
+                    // a held PTT key ends on release, never on a pause.
+                    if has_words && !self.app.ptt_rec {
                         // Words push the countdown out by the same grace:
                         // the pause always counts from the last sound.
                         self.app.eou_deadline = Some(
@@ -1194,6 +1208,11 @@ impl eframe::App for VoiceApp {
                 .is_some_and(|t| std::time::Instant::now() < t)
             || ((self.app.rec_fade > 0.02) != (self.app.mode() == Mode::Recording))
             || (self.app.settings.hint_enabled && !self.app.hint_done)
+            || self.app.upd_status.is_some()
+            || self
+                .app
+                .update_toast_until
+                .is_some_and(|t| std::time::Instant::now() < t)
             || self.app.welcome_at.is_some();
         ctx.request_repaint_after(Duration::from_millis(if animating {
             16

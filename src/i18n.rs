@@ -99,7 +99,7 @@ pub struct Ui {
 
 pub const RU: Ui = Ui {
     sec_recording: "Запись",
-    change_hotkey: "Сменить хоткей…  (сейчас {})",
+    change_hotkey: "Сменить хоткей… (сейчас {})",
     ptt_label: "Push-to-talk (писать, пока держишь)",
     ptt_log: "Push-to-talk: {}",
     on: "вкл",
@@ -188,7 +188,7 @@ pub const RU: Ui = Ui {
 
 pub const EN: Ui = Ui {
     sec_recording: "Recording",
-    change_hotkey: "Change hotkey…  (now {})",
+    change_hotkey: "Change hotkey… (now {})",
     ptt_label: "Push-to-talk (record while held)",
     ptt_log: "Push-to-talk: {}",
     on: "on",

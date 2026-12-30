@@ -38,7 +38,9 @@ pub fn draw_log(a: &mut App, ctx: &Context) {
         let sr = screen_rect_pt(ctx);
         let mut x = wr.min.x - a.log_w - 12.0;
         if x < sr.min.x + 8.0 {
-            x = wr.max.x + 12.0;
+            // Flipped to the right side: keep it on screen there too, a
+            // widget near the right edge leaves no room either.
+            x = (wr.max.x + 12.0).min(sr.max.x - a.log_w - 8.0);
         }
         builder = builder.with_position(Pos2::new(
             x.max(sr.min.x + 8.0),

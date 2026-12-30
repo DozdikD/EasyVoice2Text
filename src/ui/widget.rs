@@ -138,10 +138,13 @@ pub fn draw_widget(a: &mut App, ctx: &Context, ui: &mut egui::Ui) {
     // Spawn animation: ~550 ms after (re)show. Fade uses smoothstep (no
     // velocity kick at either end); scale uses ease-out-back with a gentle
     // overshoot, starting clearly small, so the widget visibly unfolds.
-    // A grab during the animation wins: stop moving the window — and put
-    // it back on its resting spot first, or the (persisted) drop position
-    // keeps the mid-slide offset.
-    if a.spawn_at.is_some() && response.is_pointer_button_down_on() {
+    // A primary grab during the animation wins: stop moving the window —
+    // and put it back on its resting spot first, or the (persisted) drop
+    // position keeps the mid-slide offset. A right-click only opens the
+    // menu and must not cancel the slide-in.
+    let grab = a.spawn_at.is_some()
+        && ctx.input(|i| i.pointer.button_down(egui::PointerButton::Primary));
+    if grab {
         if let Some(base) = a.spawn_base {
             ctx.send_viewport_cmd(ViewportCommand::OuterPosition(base));
         }

@@ -17,6 +17,12 @@ fn bubble_vp() -> egui::ViewportId {
 const W: f32 = 340.0;
 const MAX_H: f32 = 220.0;
 
+/// Hide the bubble window directly: the update status window owns the
+/// screen while an update runs, the bubble must not sit on top of it.
+pub fn set_bubble_visible(ctx: &Context, on: bool) {
+    ctx.send_viewport_cmd_to(bubble_vp(), ViewportCommand::Visible(on));
+}
+
 pub fn draw_bubble(a: &mut App, ctx: &Context) {
     // The update status window owns the screen while an update runs; the
     // bubble must not float over it. Hide via the viewport command, not a

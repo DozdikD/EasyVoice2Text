@@ -47,15 +47,15 @@ fn has_tzf(m: &std::path::Path) -> bool {
 /// Forget the cached scans so the next access re-reads models/ (called when
 /// the menu opens, so a pack dropped while the app runs shows up).
 pub fn refresh_packs() {
-    *PACK_CACHE.lock().unwrap() = None;
-    *LANG_CACHE.lock().unwrap() = None;
+    *PACK_CACHE.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    *LANG_CACHE.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
 /// All model packs in the models folder, cached after the first scan. The
 /// bundled default (`en-ru-uk`) comes first, the rest is alphabetical; codes
 /// within a pack follow the file stem order.
 fn packs() -> Vec<PathBuf> {
-    let mut g = PACK_CACHE.lock().unwrap();
+    let mut g = PACK_CACHE.lock().unwrap_or_else(|e| e.into_inner());
     if g.is_none() {
         let dir = models_dir();
         let mut v: Vec<PathBuf> = std::fs::read_dir(&dir)
@@ -102,7 +102,7 @@ pub fn pack_for(code: &str) -> Option<PathBuf> {
 /// held at the same time (refresh_packs drops them in the opposite order).
 pub fn all_lang_codes() -> Vec<String> {
     let ps = packs();
-    let mut g = LANG_CACHE.lock().unwrap();
+    let mut g = LANG_CACHE.lock().unwrap_or_else(|e| e.into_inner());
     if g.is_none() {
         let mut out: Vec<String> = Vec::new();
         for p in &ps {
