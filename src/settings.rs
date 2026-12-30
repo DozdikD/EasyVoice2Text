@@ -2,13 +2,13 @@
 
 use std::path::{Path, PathBuf};
 
-use global_hotkey::hotkey::{Code, HotKey, Modifiers};
+use global_hotkey::hotkey::{Code, HotKey};
 
 /// Grace period after an end-of-turn signal before we stop on our own.
-pub const GRACE_DEFAULT_MS: u64 = 7000;
+pub const GRACE_DEFAULT_MS: u64 = 5000;
 pub const GRACE_CHOICES_MS: [u64; 3] = [5000, 7000, 10000];
 /// Starting value of the user-defined "custom" pause (seconds control).
-pub const CUSTOM_GRACE_DEFAULT_MS: u64 = 15000;
+pub const CUSTOM_GRACE_DEFAULT_MS: u64 = 1000;
 /// Bounds of the custom pause, in whole seconds.
 pub const CUSTOM_GRACE_SECS: std::ops::RangeInclusive<u64> = 1..=60;
 /// Presets of the recording length cap (seconds); 0 in settings means no cap.
@@ -79,7 +79,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            hotkey: HotKey::new(Some(Modifiers::SHIFT), Code::KeyZ),
+            hotkey: HotKey::new(None, Code::Backquote),
             ptt: false,
             autostop: true,
             sounds: true,
@@ -92,7 +92,8 @@ impl Default for Settings {
             overlay_y: None,
             overlay_visible: true,
             log_visible: false,
-            theme: None,
+            // Dark by default (the tuned look), not "follow the OS theme".
+            theme: Some(false),
             hint_enabled: true,
             autostart: false,
             voice_mode: false,
