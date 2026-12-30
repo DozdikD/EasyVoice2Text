@@ -628,13 +628,18 @@ pub fn draw_update_toast(a: &mut App, ctx: &Context) {
         Some(t) => t,
         None => return,
     };
-    if until.elapsed().as_secs_f32() > 20.0 {
-        a.update_toast_until = None;
+    if a.welcome_at.is_some() {
+        // The welcome bubble owns the moment; the toast waits it out and
+        // keeps its deadline fresh, or a long welcome would spend the whole
+        // 20 s before the toast is ever shown.
+        a.update_toast_until = Some(
+            std::time::Instant::now() + std::time::Duration::from_secs(20),
+        );
+        ctx.request_repaint();
         return;
     }
-    if a.welcome_at.is_some() {
-        // The welcome bubble owns the moment; the toast waits it out.
-        ctx.request_repaint();
+    if until.elapsed().as_secs_f32() > 20.0 {
+        a.update_toast_until = None;
         return;
     }
     let wr = widget_rect(ctx);
@@ -760,8 +765,11 @@ pub fn draw_update_status(a: &mut App, ctx: &Context) {
                     }
                     // Resample only on real progress: the UI redraws between
                     // ticks with the same `done`, and overwriting the sample
-                    // there would always yield 0 B/s.
-                    resample = *done != d0;
+                    // there would always yield 0 B/s. A stale sample after a
+                    // stall (no progress for over a second) is dropped too,
+                    // so the next tick measures a fresh short window instead
+                    // of averaging the whole stall into the speed.
+                    resample = *done != d0 || dt > 1.0;
                 } else {
                     resample = true;
                 }
@@ -775,9 +783,15 @@ pub fn draw_update_status(a: &mut App, ctx: &Context) {
                     Some(*done as f32 / *total as f32),
                 )
             } else {
-                // Size unknown yet: plain label, no bar.
+                // Size unknown yet: plain label, no bar. Strip the whole
+                // " {} %" placeholder, not just " {}", or a dangling "%"
+                // would stay on the label.
                 (
-                    u.upd_dl.replace(" {}", "").replace("{}", ""),
+                    u.upd_dl
+                        .replace(" {} %", "")
+                        .replace("{} %", "")
+                        .replace(" {}", "")
+                        .replace("{}", ""),
                     None,
                 )
             }
@@ -800,7 +814,15 @@ pub fn draw_update_status(a: &mut App, ctx: &Context) {
         crate::update::Stage::Failed(e) => {
             *DL_HIST.lock().unwrap() = None;
             *DL_LINE.lock().unwrap() = None;
-            (crate::i18n::fill(u.update_err, &[e]), None)
+            // The error text can carry a long OS/curl message; the window
+            // height is fixed, so cap it before it wraps out of the frame.
+            let msg = if e.chars().count() > 64 {
+                let head: String = e.chars().take(63).collect();
+                format!("{head}…")
+            } else {
+                e.clone()
+            };
+            (crate::i18n::fill(u.update_err, &[&msg]), None)
         }
     };
     // Shown (or blank while the first speed sample is pending) on every

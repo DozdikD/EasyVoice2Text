@@ -18,6 +18,11 @@ const W: f32 = 340.0;
 const MAX_H: f32 = 220.0;
 
 pub fn draw_bubble(a: &mut App, ctx: &Context) {
+    // The update status window owns the screen while an update runs; the
+    // bubble must not float over it.
+    if a.upd_status.is_some() {
+        return;
+    }
     // Anchor next to the widget window.
     let wr = widget_rect(ctx);
     let sr = screen_rect_pt(ctx);

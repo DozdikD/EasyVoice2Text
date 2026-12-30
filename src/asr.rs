@@ -123,8 +123,12 @@ pub fn load_pack(asr: &std::path::Path, threads: usize) -> Result<Models, &'stat
     let vad = dir.join("silero_vad.onnx");
     let para = dir.join("tinypar.tpar");
     let mut models = Models::load_file(asr, &vad)?;
-    if para.exists() {
-        models.set_para_file(Some(&para)).ok();
+    if para.exists()
+        && let Err(e) = models.set_para_file(Some(&para))
+    {
+        // A broken .tpar must not pass silently: punctuation just stops
+        // working, and the log is the only place that can say so.
+        crate::app::log_line(&format!("punctuation model: {e}"));
     }
     models.set_threads(threads);
     Ok(models)

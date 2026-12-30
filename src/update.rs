@@ -156,7 +156,13 @@ fn fetch_zip(dir: &std::path::Path) -> Result<usize, String> {
     // releases/latest endpoint can serve a cached body with zero assets for
     // a few seconds.
     for _attempt in 0..8 {
-        let body = curl(&["-sL", "--max-time", "15", API]).ok_or("github api")?;
+        // A network hiccup on the API call itself must not end the whole
+        // fetch: retry like the other failure modes below.
+        let Some(body) = curl(&["-sL", "--max-time", "15", API]) else {
+            last = "github api".into();
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            continue;
+        };
         let Some((url, size)) = zip_asset(&body) else {
             last = "no zip asset".into();
             std::thread::sleep(std::time::Duration::from_secs(2));
@@ -235,7 +241,12 @@ pub fn apply(_tag: &str) -> Result<(), String> {
     let old = exe.with_extension("old");
     let _ = std::fs::remove_file(&old);
     std::fs::rename(&exe, &old).map_err(|e| e.to_string())?;
-    std::fs::copy(&new_exe, &exe).map_err(|e| e.to_string())?;
+    if let Err(e) = std::fs::copy(&new_exe, &exe) {
+        // Broken swap: put the old exe back so the app is not left without
+        // a body (the rename above already freed the original path).
+        let _ = std::fs::rename(&old, &exe);
+        return Err(e.to_string());
+    }
     // Models live next to the exe; refresh them from the archive too.
     let models = dir.join("models");
     if models.is_dir()

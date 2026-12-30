@@ -333,7 +333,9 @@ impl App {
         // Log plumbing: the UI thread owns log_hist; other threads (tray,
         // icon errors) send through the channel installed here.
         let (log_tx, log_rx) = mpsc::channel::<String>();
-        *LOG_TX.lock().unwrap() = Some(log_tx);
+        // Poison-tolerant like the rest of the code: a panic in the UI
+        // thread must not brick logging for the hook thread too.
+        *LOG_TX.lock().unwrap_or_else(|e| e.into_inner()) = Some(log_tx);
         PTT.store(settings.ptt, Ordering::Relaxed);
         // Before the host moves into the struct: the sound output needs it.
         let sfx = crate::sfx::Sfx::new(&host);

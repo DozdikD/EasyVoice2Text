@@ -238,7 +238,6 @@ impl Settings {
     }
 
     pub fn save(&self) {
-        let t = std::time::Instant::now();
         let Some(p) = Settings::path() else {
             return;
         };
@@ -271,8 +270,9 @@ impl Settings {
             self.max_rec_secs,
         );
         if let Err(e) = std::fs::write(&p, body) {
-            eprintln!("settings save failed: {e}");
+            // eprintln goes nowhere under the windows subsystem; the log
+            // window is the only place a save failure can surface.
+            crate::app::log_line(&format!("settings save failed: {e}"));
         }
-        eprintln!("settings save: {:?}", t.elapsed());
     }
 }
