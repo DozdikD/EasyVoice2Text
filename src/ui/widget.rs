@@ -277,8 +277,12 @@ pub fn draw_widget(a: &mut App, ctx: &Context, ui: &mut egui::Ui) {
     // per-frame jitter.
     a.lvl_smooth += (a.level - a.lvl_smooth) * (1.0 - (-dt * 16.0).exp());
     // Sonar phase advances with the voice level: louder speech races the
-    // waves outward, pauses let them creep.
-    a.ripple_ph += dt * (0.45 + 1.30 * a.lvl_smooth);
+    // waves outward, pauses let them creep. Wrapped to 1.0: the phase is
+    // periodic (the rings add i/4 and take % 1.0 anyway), and an unwrapped
+    // f32 accumulator loses precision after a day of uptime — the ring
+    // increments per frame would fall under the float's eps and the
+    // sonar would visibly quantize/judder.
+    a.ripple_ph = (a.ripple_ph + dt * (0.45 + 1.30 * a.lvl_smooth)) % 1.0;
     let c32 = |rgb: [u8; 3], alpha: f32| premul(rgb, alpha * fade);
     // Shared breathing phase for the recording animation (ring alpha, disc
     // rim glow), so all recording cues pulse in sync. The frame counter is
@@ -312,13 +316,13 @@ pub fn draw_widget(a: &mut App, ctx: &Context, ui: &mut egui::Ui) {
             plate.r(),
             plate.g(),
             plate.b(),
-            (pa as f32 * fade) as u8,
+            (pa as f32 * fade).round() as u8,
         );
         let rim = Color32::from_rgba_unmultiplied(
             rim.r(),
             rim.g(),
             rim.b(),
-            (rim.a() as f32 * fade) as u8,
+            (rim.a() as f32 * fade).round() as u8,
         );
         let halo_al = (if a.theme_light { 0.12 } else { 0.22 })
             + if recording { 0.15 * a.lvl_smooth } else { 0.0 };
@@ -465,6 +469,14 @@ pub fn draw_widget(a: &mut App, ctx: &Context, ui: &mut egui::Ui) {
     }
 
     // ---- interaction ----
+    // Deferred drop persistence from a previous frame's release: by now
+    // the outer_rect has caught up with the real window position, so the
+    // saved spot matches the actual drop point (persisting on the release
+    // frame itself would save a spot one frame short).
+    if a.drag_persist {
+        persist_widget_pos(ctx, a);
+        a.drag_persist = false;
+    }
     if response.is_pointer_button_down_on() {
         // Any press starts a fresh gesture: a stale drag flag from the
         // previous one must not swallow this click (right-click menu).
@@ -506,7 +518,9 @@ pub fn draw_widget(a: &mut App, ctx: &Context, ui: &mut egui::Ui) {
         // Release after a real drag: persist the drop spot so the saved
         // position survives collapses and drives the spawn/collapse
         // geometry (the drag_stopped event alone never fires under OS drag).
-        persist_widget_pos(ctx, a);
+        // One frame deferred (see the top of the interaction block): under
+        // OS drag the outer_rect lags the real window position by a frame.
+        a.drag_persist = true;
     }
     if a.drag_prev.is_some() && !response.is_pointer_button_down_on() {
         a.drag_prev = None;

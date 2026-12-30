@@ -55,27 +55,35 @@ pub fn refresh_packs() {
 /// bundled default (`en-ru-uk`) comes first, the rest is alphabetical; codes
 /// within a pack follow the file stem order.
 fn packs() -> Vec<PathBuf> {
-    let mut g = PACK_CACHE.lock().unwrap_or_else(|e| e.into_inner());
-    if g.is_none() {
-        let dir = models_dir();
-        let mut v: Vec<PathBuf> = std::fs::read_dir(&dir)
-            .map(|rd| {
-                rd.filter_map(|e| e.ok())
-                    .map(|e| e.path())
-                    .filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("tzf")))
-                    .collect()
-            })
-            .unwrap_or_default();
-        v.sort_by_cached_key(|p| {
-            let k = p
-                .file_stem()
-                .map(|s| s.to_string_lossy().to_string())
-                .unwrap_or_default();
-            (k != DEFAULT_PACK, k)
-        });
-        *g = Some(v);
+    {
+        let g = PACK_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(v) = g.as_ref() {
+            return v.clone();
+        }
     }
-    g.clone().unwrap_or_default()
+    // Scan OUTSIDE the lock: models_dir() walks up the directory tree and
+    // read_dir() touches the disk — holding the lock across both would
+    // stall refresh_packs() (called on every menu open) behind the I/O.
+    // A concurrent second scan just redoes the work; the cache write is
+    // last-wins and both results are identical.
+    let dir = models_dir();
+    let mut v: Vec<PathBuf> = std::fs::read_dir(&dir)
+        .map(|rd| {
+            rd.filter_map(|e| e.ok())
+                .map(|e| e.path())
+                .filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("tzf")))
+                .collect()
+        })
+        .unwrap_or_default();
+    v.sort_by_cached_key(|p| {
+        let k = p
+            .file_stem()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_default();
+        (k != DEFAULT_PACK, k)
+    });
+    *PACK_CACHE.lock().unwrap_or_else(|e| e.into_inner()) = Some(v.clone());
+    v
 }
 
 /// Language codes of one pack: its stem split on `-`.

@@ -77,14 +77,63 @@ fn ver(s: &str) -> Option<(u32, u32, u32)> {
     Some((a, b, c))
 }
 
-/// Value of the first `"key": "..."` string in the (flat) release JSON.
-/// The response shape is ours and stable; grepping beats a JSON crate.
+/// Value of the first `"key": "..."` string in the release JSON.
+/// String-aware: the key (or an earlier value) containing the literal
+/// `"key":` inside another string must not shadow the real field — a
+/// naive `find` would return the first occurrence anywhere, even inside
+/// an asset name like `EasyVoice2Text-"size":v1.2.zip`.
 fn json_str(body: &str, key: &str) -> Option<String> {
-    let i = body.find(key)? + key.len();
-    let rest = &body[i..];
-    let q1 = rest.find('"')? + 1;
-    let q2 = q1 + rest[q1..].find('"')?;
-    Some(rest[q1..q2].to_string())
+    let bytes = body.as_bytes();
+    let kb = key.as_bytes();
+    let mut i = 0;
+    let mut in_str = false;
+    let mut esc = false;
+    while i + kb.len() <= bytes.len() {
+        let c = bytes[i];
+        if in_str {
+            if esc {
+                esc = false;
+            } else if c == b'\\' {
+                esc = true;
+            } else if c == b'"' {
+                in_str = false;
+            }
+            i += 1;
+            continue;
+        }
+        if c == b'"' && body[i..].starts_with(key) {
+            // The key literal (quotes + colon) just matched: read the
+            // string value that follows it.
+            let mut j = i + kb.len();
+            while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                j += 1;
+            }
+            if j < bytes.len() && bytes[j] == b'"' {
+                let mut k = j + 1;
+                let mut out = String::new();
+                let mut e = false;
+                while k < bytes.len() {
+                    let ch = bytes[k];
+                    if e {
+                        // Only \" and \\ occur in tags/urls; anything
+                        // else passes through as-is.
+                        out.push(if ch == b'\\' { '\\' } else { ch as char });
+                        e = false;
+                    } else if ch == b'\\' {
+                        e = true;
+                    } else if ch == b'"' {
+                        return Some(out);
+                    } else {
+                        out.push(ch as char);
+                    }
+                    k += 1;
+                }
+            }
+            // Malformed value: keep scanning for another occurrence.
+        }
+        i += 1;
+    }
+    None
 }
 
 /// Value of the first `key` number in the (flat) release JSON.
@@ -169,9 +218,10 @@ fn zip_asset(body: &str) -> Option<(String, usize)> {
                 .unwrap_or(0);
             return Some((u, size));
         }
-        // The key literal is 22 bytes incl. both quotes: skip it whole.
-        off += i + 22;
-        rest = &rest[i + 22..];
+        // Skip the key literal whole (quotes included) and search again
+        // from just past its start — no magic byte count to drift.
+        off += i + 1;
+        rest = &rest[i + 1..];
     }
     None
 }
@@ -263,7 +313,10 @@ fn fetch_zip(dir: &std::path::Path) -> Result<usize, String> {
 /// free by the time the child checks it. Blocks for the whole transfer —
 /// the caller runs it on a worker thread.
 pub fn apply(_tag: &str, lang: &str) -> Result<(), String> {
-    let dir = std::env::temp_dir().join("EasyVoice2Text-update");
+    // A per-process temp dir: two overlapping updates (or two app
+    // profiles) must not remove_dir_all each other's in-flight files.
+    let dir = std::env::temp_dir()
+        .join(format!("EasyVoice2Text-update-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     fetch_zip(&dir)?;
@@ -286,7 +339,15 @@ pub fn apply(_tag: &str, lang: &str) -> Result<(), String> {
     if !new_exe.exists() {
         return Err("exe not in the archive".into());
     }
-    let old = exe.with_extension("old");
+    // Append ".old" to the file NAME: with_extension would also eat an
+    // exotic extension (a path like `app.final.exe` → `app.final.old`).
+    let old_name = format!(
+        "{}.old",
+        exe.file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("EasyVoice2Text")
+    );
+    let old = exe.with_file_name(old_name);
     let _ = std::fs::remove_file(&old);
     std::fs::rename(&exe, &old).map_err(|e| e.to_string())?;
     if let Err(e) = std::fs::copy(&new_exe, &exe) {
@@ -325,10 +386,13 @@ pub fn apply(_tag: &str, lang: &str) -> Result<(), String> {
     // fail with a sharing violation; the delayed cmd line retries after the
     // restart, when no holder is left.
     let _ = std::fs::remove_file(&old);
+    // cmd.exe expands %VAR% inside the line: double the percents so a
+    // path like C:\Up%date%\ survives the relaunch.
+    let esc = |p: &std::path::Path| p.display().to_string().replace('%', "%%");
     let cmdline = format!(
         "ping -n 3 127.0.0.1 >NUL & start \"\" \"{}\" & del /q \"{}\" 2>NUL",
-        exe.display(),
-        old.display()
+        esc(&exe),
+        esc(&old)
     );
     // raw_arg: cmd parses the whole line itself; Rust's usual quoting
     // would escape the inner quotes as \" and start would choke on them.

@@ -61,7 +61,10 @@ pub fn draw_bubble(a: &mut App, ctx: &Context) {
                 c.r(),
                 c.g(),
                 c.b(),
-                (c.a() as f32 * w) as u8,
+                // Round, not truncate: welcome_p runs along a curve, and
+                // the systematic 1/255 underestimate showed as a stepped
+                // alpha on the card's entrance/exit.
+                (c.a() as f32 * w).round() as u8,
             )
         };
         (fa(fill), fa(stroke))
@@ -207,7 +210,7 @@ pub fn draw_bubble(a: &mut App, ctx: &Context) {
                             col.r(),
                             col.g(),
                             col.b(),
-                            (col.a() as f32 * a.welcome_p) as u8,
+                            (col.a() as f32 * a.welcome_p).round() as u8,
                         )
                     };
                     let c = fadec(c);
@@ -227,9 +230,9 @@ pub fn draw_bubble(a: &mut App, ctx: &Context) {
                                 ui.label(mk(c, &s3));
                             }
                             // Blinking caret rides the typing front.
-                            // It lingers ~0.8 s after the greeting is
-                            // complete, then disappears. Blink duty is
-                            // 2/3 on so it stays clearly visible.
+                            // Typing ends at 3.5 s and the caret lingers
+                            // until 4.5 s (~1 s), then disappears. Blink
+                            // duty is 2/3 on so it stays clearly visible.
                             let keep = a
                                 .welcome_anim_t
                                 .map(|t| t.elapsed().as_secs_f32() < 4.5)

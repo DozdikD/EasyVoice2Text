@@ -67,6 +67,10 @@ pub fn first_instance() -> bool {
     use windows_sys::Win32::Foundation::ERROR_ALREADY_EXISTS;
     unsafe {
         let name = widestr("Local\\EasyVoice2Text.SingleInstance");
+        // Clear the stale error first: GetLastError reflects the LAST
+        // failed call, so a leftover error from earlier startup code would
+        // misreport ERROR_ALREADY_EXISTS.
+        SetLastError(0);
         let h = CreateMutexW(std::ptr::null_mut(), 1, name.as_ptr());
         if h.is_null() {
             return true; // mutex failed: let the app run anyway
@@ -124,7 +128,13 @@ pub fn set_autostart(on: bool) {
         }
         if on {
             if let Ok(exe) = std::env::current_exe() {
-                let cmd = widestr(&format!("\"{}\"", exe.display()));
+                // Encode through OsStr, not Display: a non-UTF-8 path
+                // would turn into U+FFFD and the Run entry would point at
+                // a path that does not exist.
+                use std::os::windows::ffi::OsStrExt;
+                let mut cmd: Vec<u16> = "\"".encode_utf16().collect();
+                cmd.extend(exe.as_os_str().encode_wide());
+                cmd.extend("\"".encode_utf16().chain(std::iter::once(0)));
                 RegSetValueExW(
                     h,
                     name.as_ptr(),
@@ -341,6 +351,10 @@ fn subclass_glass_window(h: HWND) {
     let key = h as usize;
     let mut guard = ORIG_PROCS.lock().unwrap();
     let map = guard.get_or_insert_with(HashMap::new);
+    // Drop dead entries: Windows recycles HWND values, and a destroyed
+    // window's key would otherwise linger in the map for the whole
+    // process lifetime (one more stale entry per recreated glass window).
+    map.retain(|&k, _| unsafe { IsWindow(k as HWND) } != 0);
     let orig = unsafe { SetWindowLongPtrW(h, GWL_WNDPROC, my_proc) };
     map.insert(key, unsafe { std::mem::transmute::<isize, WNDPROC>(orig) });
     drop(guard);
@@ -646,8 +660,14 @@ thread_local! {
     static HOOK_CTX: RefCell<Option<Context>> = const { RefCell::new(None) };
 }
 
+/// Tick of the last LL-hook delivery. The capture fallback polls
+/// GetAsyncKeyState only while the hook chain has gone quiet, so a
+/// captured key is never delivered to the UI twice.
+static HOOK_TICK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 unsafe extern "system" fn kbd_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     unsafe {
+        HOOK_TICK.store(GetTickCount64(), std::sync::atomic::Ordering::Relaxed);
         if code >= 0 {
             let k = &*(lp as *const KBDLLHOOKSTRUCT);
             if app().mode() == Mode::Capture {
@@ -674,7 +694,7 @@ unsafe extern "system" fn kbd_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT
 pub struct AppPtr(pub *mut crate::app::App);
 unsafe impl Send for AppPtr {}
 impl AppPtr {
-    fn get(self) -> *mut crate::app::App {
+    pub fn get(self) -> *mut crate::app::App {
         self.0
     }
 }
@@ -741,7 +761,15 @@ pub fn start_hook_thread(app_ptr: AppPtr, tx: mpsc::Sender<(u32, Modifiers)>, ct
                 last = [false; 255];
             }
             prev_cap = cap;
-            if cap {
+            // Only when the hook has gone quiet: with a live chain both
+            // sources would deliver the same keypress (the hook fires on
+            // the transition, the poll would fire on it too).
+            let hook_silent = unsafe {
+                GetTickCount64()
+                    .saturating_sub(HOOK_TICK.load(std::sync::atomic::Ordering::Relaxed))
+                    > 400
+            };
+            if cap && hook_silent {
                 for vk in 0..=254i32 {
                     let down = key_down(vk);
                     if down && !last[vk as usize] {

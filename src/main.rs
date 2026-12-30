@@ -173,8 +173,15 @@ fn main() {
             // published while the app runs, without a restart.
             {
                 let ctx = cc.egui_ctx.clone();
-                let lang = a.settings.lang.clone();
+                // The update thread reads the CURRENT language per check:
+                // the menu can switch it mid-run, and a launch-time copy
+                // would keep the check logs in the stale language. APP is
+                // thread-local, so like the hook thread it publishes the
+                // App pointer into its own slot first (the boxed App lives
+                // for the whole process — the raw pointer stays valid).
+                let app_raw = win32::AppPtr(&mut boxed.app);
                 std::thread::spawn(move || {
+                    app::APP.with(|c| c.set(app_raw.get()));
                     let mut first = true;
                     loop {
                         std::thread::sleep(std::time::Duration::from_secs(if first {
@@ -183,7 +190,10 @@ fn main() {
                             CHECK_EVERY_SECS
                         }));
                         first = false;
-                        crate::update::spawn_check(lang.clone());
+                        let lang = app::APP.with(|c| unsafe {
+                            (*c.get()).settings.lang.clone()
+                        });
+                        crate::update::spawn_check(lang);
                         // The check worker reports through the channel; nudge
                         // the UI so the toast appears without waiting a frame.
                         ctx.request_repaint();

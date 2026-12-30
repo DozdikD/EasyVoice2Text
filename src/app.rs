@@ -214,6 +214,9 @@ pub struct App {
     pub pulse: u32,
     // Drag state for the widget (egui drives the native window move).
     pub drag_moved: bool,
+    /// Release-after-drag happened: persist the drop spot on the NEXT
+    /// frame, when the OS-drag rect has caught up with the real window.
+    pub drag_persist: bool,
     /// Window rect at the last held frame: OS drag keeps the pointer still
     /// inside the widget, so movement is detected through this instead of
     /// egui's drag events. None while no button is held.
@@ -264,6 +267,9 @@ pub struct App {
     pub hotkey_rx: mpsc::Receiver<(GlobalHotKeyEvent, bool)>,
     pub models: Models,
     pub quitting: bool,
+    /// The exit sequence (flush + remove_tray + Close) fires once: the
+    /// viewport close is asynchronous, and extra frames would repeat it.
+    pub quit_cmd_sent: bool,
     /// Update restart: the moment (a short visible "Restarting" frame) at
     /// which the app takes the normal exit path after the new build is
     /// spawned — remove_tray + viewport close instead of a hard
@@ -326,13 +332,20 @@ impl App {
         // even if the app was quit with the console open.
         let mut settings = settings;
         settings.log_visible = false;
-        // A saved grace outside the preset list means the "custom" segment
-        // was active: keep the value and select it (the slot after the last
-        // preset, never a hardcoded index).
-        let grace_choice = GRACE_CHOICES_MS
-            .iter()
-            .position(|&m| m == settings.grace_ms)
-            .unwrap_or(GRACE_CHOICES_MS.len()) as u8;
+        // The persisted segment choice wins: a custom pause of exactly a
+        // preset value (2/5/10 s) is indistinguishable from the preset in
+        // grace_ms alone, and deriving the selection from the value would
+        // silently flip the custom segment back to a preset on restart.
+        // Old inis without the key fall back to deriving it from grace_ms
+        // (an off-preset value means the custom segment was active).
+        let grace_choice = if settings.grace_choice_saved {
+            settings.grace_choice.min(GRACE_CHOICES_MS.len() as u8)
+        } else {
+            GRACE_CHOICES_MS
+                .iter()
+                .position(|&m| m == settings.grace_ms)
+                .unwrap_or(GRACE_CHOICES_MS.len()) as u8
+        };
         // An off-preset legacy value (the old 7 s preset, a hand-edited
         // ini) lands on the custom segment: adopt it into custom_grace_ms,
         // the field that segment shows and edits, or the menu would
@@ -431,6 +444,7 @@ impl App {
             upd_status: None,
             pulse: 0,
             drag_moved: false,
+            drag_persist: false,
             drag_prev: None,
             menu_absorb: false,
             menu_open: false,
@@ -457,6 +471,7 @@ impl App {
             hotkey_rx,
             models,
             quitting: false,
+            quit_cmd_sent: false,
             quit_at: None,
             settings,
         }
@@ -565,6 +580,11 @@ pub fn end_capture(hk: Option<HotKey>) {
                 a.settings.hotkey = hk;
                 a.settings.save();
                 log_line(&crate::i18n::fill(u.hotkey_new, &[&hk]));
+                if hk.id() == a.log_hotkey.id() {
+                    // The record branch wins over the log branch on the
+                    // same id: say so instead of swallowing the log hotkey.
+                    log_line(u.hotkey_clash_log);
+                }
             }
             Err(e) => {
                 let rolled = a.manager.register(old).is_ok();
@@ -640,6 +660,10 @@ pub fn start_recording() {
         Ok(s) => a.session = Some(s),
         Err(e) => {
             // Degraded start: log and stay idle instead of killing the app.
+            // A failed start must not leave ptt_rec/toggle_hold armed: the
+            // release event that would clear them may never come.
+            a.ptt_rec = false;
+            a.toggle_hold = false;
             log_line(&crate::i18n::fill(u.session_fail, &[&e]));
             return;
         }
@@ -774,7 +798,16 @@ pub fn finish_recording() {
                         target = fg;
                     }
                 }
-                let focused = set_foreground(target);
+                let mut focused = set_foreground(target);
+                if !focused && target != 0 {
+                    // The recorded target died between start and paste:
+                    // fall back to whatever still holds the foreground.
+                    let fg = foreground_hwnd();
+                    if fg != 0 && !own_hwnd(fg) {
+                        target = fg;
+                        focused = set_foreground(target);
+                    }
+                }
                 std::thread::sleep(Duration::from_millis(60));
                 let n = send_ctrl_v();
                 let title = foreground_title();
@@ -1014,7 +1047,17 @@ impl eframe::App for VoiceApp {
             if ev.id == self.app.rec_hotkey.id() {
                 // Voice activation owns the start: the record hotkey (and
                 // with it PTT) goes silent. The widget click still works.
+                // Exception: a hold that began as PTT must still END on
+                // release even if voice mode was switched on mid-hold —
+                // otherwise ptt_rec sticks and the auto-stop guards sleep.
                 if self.app.settings.voice_mode {
+                    if self.app.ptt_rec && ev.state == HotKeyState::Released {
+                        if self.app.mode() == Mode::Recording {
+                            finish_recording();
+                        }
+                        self.app.ptt_rec = false;
+                        self.app.toggle_hold = false;
+                    }
                     continue;
                 }
                 // Push-to-talk: record while held, stop on release. The
@@ -1086,13 +1129,16 @@ impl eframe::App for VoiceApp {
         }
 
         if self.app.quitting {
-            // Flush an in-flight recording so the dictated text is pasted
-            // instead of silently dropped on exit.
-            if self.app.mode() == Mode::Recording {
-                finish_recording();
+            if !self.app.quit_cmd_sent {
+                // Flush an in-flight recording so the dictated text is
+                // pasted instead of silently dropped on exit.
+                if self.app.mode() == Mode::Recording {
+                    finish_recording();
+                }
+                remove_tray();
+                ctx.send_viewport_cmd(ViewportCommand::Close);
+                self.app.quit_cmd_sent = true;
             }
-            remove_tray();
-            ctx.send_viewport_cmd(ViewportCommand::Close);
             return;
         }
 
@@ -1124,7 +1170,10 @@ impl eframe::App for VoiceApp {
             if self.app.level > self.app.settings.level_gate() {
                 self.app.eou_deadline = None;
                 self.app.last_loud = Some(Instant::now());
-            } else if self.app.eou_deadline.is_none() && !self.app.ptt_rec {
+            } else if self.app.settings.autostop
+                && self.app.eou_deadline.is_none()
+                && !self.app.ptt_rec
+            {
                 self.app.eou_deadline = Some(
                     Instant::now() + Duration::from_millis(self.app.settings.grace_ms),
                 );
@@ -1147,7 +1196,9 @@ impl eframe::App for VoiceApp {
                     };
                     // Same `ptt_rec` guard as the start and timer gates:
                     // a held PTT key ends on release, never on a pause.
-                    if has_words && !self.app.ptt_rec {
+                    // With autostop off no deadline is ever consumed —
+                    // arming one would be dead work.
+                    if has_words && self.app.settings.autostop && !self.app.ptt_rec {
                         // Words push the countdown by the grace, counted
                         // from the last LOUD moment (not from this event's
                         // arrival): a trailing word committed after the
@@ -1235,11 +1286,23 @@ impl eframe::App for VoiceApp {
                     .app
                     .last_loud
                     .map(|t| t.elapsed().as_secs_f32())
+                    // No above-gate sample at all: the honest number is
+                    // the time since the recording started.
+                    .or_else(|| self.app.started_at.map(|t| t.elapsed().as_secs_f32()))
                     .unwrap_or(f32::NAN);
-                log_line(&format!(
-                    "autostop: {:.1} s since last voice, deadline armed by '{}', cap={cap}",
-                    sil, self.app.arm_src
-                ));
+                if self.app.settings.autostop {
+                    log_line(&format!(
+                        "autostop: {:.1} s since last voice, deadline armed by '{}', cap={cap}",
+                        sil, self.app.arm_src
+                    ));
+                } else {
+                    // Length-cap stop with autostop off: no deadline was
+                    // armed, so naming one would be a lie.
+                    log_line(&format!(
+                        "cap: {:.1} s since last voice (length cap, autostop off)",
+                        sil
+                    ));
+                }
                 finish_recording();
             }
         } else {

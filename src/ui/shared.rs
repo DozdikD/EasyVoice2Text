@@ -81,9 +81,27 @@ pub fn screen_rect_pt(ctx: &Context, vp: egui::ViewportId) -> Rect {
     // The ppp of the viewport being placed: under mixed DPI the root
     // viewport's scale would mis-size the virtual desktop in this
     // viewport's own point space (and every clamp/flip against it).
-    let ppp = ctx
-        .viewport_for(vp, |v| v.input.pixels_per_point)
-        .max(0.01);
+    // Caveat: `viewport_for` INSERTS a default state (ppp = 1.0) for a
+    // viewport that does not exist yet — and hint/toast/bubble placements
+    // run BEFORE the first show_viewport_immediate frame ever creates it.
+    // On that first frame the default would divide the virtual screen by
+    // 1.0 instead of the real scale, inflating every clamp by the DPI
+    // factor (at 175% the edge-flip test passed almost always and the card
+    // ran off-screen). Fall back to the CURRENT viewport's scale — the
+    // placement is anchored to the widget, which lives on it — until the
+    // target viewport reports a real one.
+    let ppp = ctx.viewport_for(vp, |v| v.input.pixels_per_point);
+    let ppp = if (ppp - 1.0).abs() < f32::EPSILON {
+        let cur = ctx.viewport(|v| v.input.pixels_per_point);
+        if (cur - 1.0).abs() > f32::EPSILON {
+            cur
+        } else {
+            ppp
+        }
+    } else {
+        ppp
+    };
+    let ppp = ppp.max(0.01);
     // The virtual screen can start left/above the primary monitor
     // (negative SM_X/YVIRTUALSCREEN): keep that origin, not ZERO.
     Rect::from_min_size(
@@ -160,10 +178,12 @@ pub fn glass_header(ui: &mut egui::Ui, ctx: &Context, title: &str) -> bool {
         egui::Sense::click_and_drag(),
     );
     let csz = 24.0;
-    // Close button hugs the window edge (the panel margin is only 12–16px,
-    // so +10 keeps the 24px hover circle just inside it).
+    // Close button hugs the window edge, but stays INSIDE the card's
+    // rounded corner: the panel clips at radius 16, so a circle centred
+    // further right would have its top arc cut off by the corner (the
+    // hover zone then disagreed with the visible glyph).
     let ccenter = Pos2::new(
-        hrect.max.x - csz / 2.0 + 10.0,
+        hrect.max.x - csz / 2.0 - 4.0,
         hrect.min.y + csz / 2.0,
     );
     let crect = Rect::from_center_size(ccenter, egui::vec2(csz, csz));

@@ -22,8 +22,15 @@ pub fn mic_list() -> Vec<String> {
 /// next output sample would need is kept in `tail` and prepended to the next
 /// chunk, so chunk boundaries do not distort the signal.
 fn to_16k_mono(data: &[f32], src: u32, ch: u16, tail: &mut (Vec<f32>, f64)) -> Vec<f32> {
-    if src == 16_000 && ch == 1 && tail.0.is_empty() {
-        return data.to_vec();
+    if src == 16_000 && ch == 1 {
+        // 1:1 — no resampling: flush the carried tail together with the
+        // chunk. The old guard required an EMPTY tail, so every chunk
+        // after the first paid a resampler round-trip and one sample of
+        // latency for nothing (the tail could never drain). The phase
+        // stays 0 at ratio 1.0, so nothing is lost.
+        let mut out = std::mem::take(&mut tail.0);
+        out.extend_from_slice(data);
+        return out;
     }
     // Downmix to mono.
     let mono: Vec<f32> = if ch <= 1 {

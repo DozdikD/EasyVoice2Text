@@ -211,7 +211,11 @@ fn toggle_row(ui: &mut egui::Ui, t: f32, label: &str) -> bool {
 fn step_switch_anim(cur: f32, target: f32, ctx: &Context) -> f32 {
     if (cur - target).abs() > 0.01 {
         ctx.request_repaint();
-        cur + (target - cur) * 0.35
+        // Time-based easing: a fixed per-frame factor makes the knob run
+        // ~2.4x faster on a 144 Hz monitor than on 60 Hz. The 26/s rate
+        // reproduces the old 0.35-per-frame feel at 60 fps.
+        let dt = ctx.input(|i| i.unstable_dt).clamp(0.001, 0.1);
+        cur + (target - cur) * (1.0 - (-dt * 26.0).exp())
     } else {
         target
     }
@@ -251,9 +255,13 @@ fn segment_row(ui: &mut egui::Ui, labels: &[String], anim: f32) -> Option<usize>
         egui::Stroke::NONE,
         egui::StrokeKind::Middle,
     );
-    // Labels: white under the pill, muted elsewhere (flips at the midpoint).
+    // Labels: white under the pill, muted elsewhere (flips at the
+    // midpoint). Nearest-segment test on purpose: a strict `< 0.5`
+    // distance check leaves BOTH neighbours muted for the exact frame
+    // the pill sits on the midpoint — a one-frame double-dim flash.
+    let sel = (anim.round() as isize).clamp(0, n as isize - 1) as usize;
     for (i, label) in labels.iter().enumerate() {
-        let col = if (anim - i as f32).abs() < 0.5 {
+        let col = if i == sel {
             Color32::WHITE
         } else {
             ui.visuals().text_color()
@@ -382,6 +390,7 @@ fn menu_body(a: &mut App, ui: &mut egui::Ui, ctx: &Context, close: &mut bool) {
         && i != a.grace_choice as usize
     {
         a.grace_choice = i as u8;
+        a.settings.grace_choice = i as u8;
         a.settings.grace_ms = if i < GRACE_CHOICES_MS.len() {
             GRACE_CHOICES_MS[i]
         } else {
@@ -687,7 +696,10 @@ fn menu_body(a: &mut App, ui: &mut egui::Ui, ctx: &Context, close: &mut bool) {
         ui.add_enabled_ui(false, |ui| ui.add_sized(size, egui::Button::new(label)))
             .inner
     };
-    if !has_upd {
+    if !has_upd && resp.contains_pointer() {
+        // Only while the pointer is over THIS button: reset unconditionally
+        // at the end of the frame it also erases the hand cursors the
+        // buttons/combos above it set on hover (last write wins).
         ui.ctx().set_cursor_icon(egui::CursorIcon::Default);
     }
     if has_upd {

@@ -47,6 +47,13 @@ pub struct Settings {
     pub grace_ms: u64,
     /// User-defined pause for the "custom" segment (whole seconds * 1000).
     pub custom_grace_ms: u64,
+    /// The pause segment the user picked: 0..2 = preset index, 3 = custom.
+    /// Persisted because a custom pause of exactly a preset value (2/5/10 s)
+    /// is indistinguishable from the preset in grace_ms alone.
+    pub grace_choice: u8,
+    /// True when the ini actually carried `grace_choice`: old inis without
+    /// the key fall back to deriving the selection from grace_ms.
+    pub grace_choice_saved: bool,
     /// Decode language: a code of the model's languages (en / ru / uk).
     pub lang: String,
     /// Microphone device name (None = system default).
@@ -85,6 +92,9 @@ impl Default for Settings {
             sounds: true,
             grace_ms: GRACE_DEFAULT_MS,
             custom_grace_ms: CUSTOM_GRACE_DEFAULT_MS,
+            // The 5 s preset (GRACE_DEFAULT_MS) — matches the default value.
+            grace_choice: 1,
+            grace_choice_saved: false,
             lang: "ru".to_string(),
             mic: None,
             mic_sens: 0.5,
@@ -163,6 +173,7 @@ impl Settings {
         // the hardcoded default (probed once, three exit paths below).
         let sys_lang = crate::win32::system_lang().to_string();
         let mut lang_saved = false;
+        let mut choice_saved = false;
         let Some(p) = Settings::path() else {
             s.lang = sys_lang;
             return s;
@@ -198,6 +209,12 @@ impl Settings {
                         s.custom_grace_ms = ms;
                     }
                 }
+                "grace_choice" => {
+                    if let Ok(i) = v.parse::<u8>() {
+                        s.grace_choice = i;
+                        choice_saved = true;
+                    }
+                }
                 "lang" if !v.is_empty() => {
                     s.lang = v.to_string();
                     lang_saved = true;
@@ -212,8 +229,19 @@ impl Settings {
                         s.mic_sens = v.clamp(0.0, 1.0);
                     }
                 }
-                "overlay_x" => s.overlay_x = v.parse().ok(),
-                "overlay_y" => s.overlay_y = v.parse().ok(),
+                // Last valid value wins: a broken duplicate ("overlay_x=abc"
+                // after a good one) must not blank the saved spot back to
+                // "centre on screen".
+                "overlay_x" => {
+                    if let Ok(v) = v.parse() {
+                        s.overlay_x = Some(v);
+                    }
+                }
+                "overlay_y" => {
+                    if let Ok(v) = v.parse() {
+                        s.overlay_y = Some(v);
+                    }
+                }
                 "overlay_visible" => s.overlay_visible = v == "true" || v == "1",
                 "log_visible" => s.log_visible = v == "true" || v == "1",
                 "theme" => {
@@ -237,6 +265,7 @@ impl Settings {
         if !lang_saved {
             s.lang = sys_lang;
         }
+        s.grace_choice_saved = choice_saved;
         // Clamp the custom pause into the menu's documented 1..60 s range:
         // a hand-edited ini must not produce a 0 ms or hour-long pause.
         s.custom_grace_ms = s
@@ -277,13 +306,14 @@ impl Settings {
             let _ = std::fs::create_dir_all(dir);
         }
         let body = format!(
-            "hotkey={}\nptt={}\nautostop={}\nsounds={}\ngrace_ms={}\ncustom_grace_ms={}\nlang={}\nmic={}\nmic_sens={}\noverlay_x={}\noverlay_y={}\noverlay_visible={}\nlog_visible={}\ntheme={}\nhint_enabled={}\nautostart={}\nvoice_mode={}\nmax_rec_secs={}\n",
+            "hotkey={}\nptt={}\nautostop={}\nsounds={}\ngrace_ms={}\ncustom_grace_ms={}\ngrace_choice={}\nlang={}\nmic={}\nmic_sens={}\noverlay_x={}\noverlay_y={}\noverlay_visible={}\nlog_visible={}\ntheme={}\nhint_enabled={}\nautostart={}\nvoice_mode={}\nmax_rec_secs={}\n",
             self.hotkey,
             self.ptt,
             self.autostop,
             self.sounds,
             self.grace_ms,
             self.custom_grace_ms,
+            self.grace_choice,
             self.lang,
             self.mic.as_deref().unwrap_or(""),
             self.mic_sens,

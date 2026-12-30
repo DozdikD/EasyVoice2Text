@@ -93,7 +93,20 @@ pub fn draw_log(a: &mut App, ctx: &Context) {
                 egui::ScrollArea::vertical()
                     .stick_to_bottom(true)
                     .show(ui, |ui| {
-                        for line in a.log_hist.iter() {
+                        // Render a bounded tail only: the history grows to
+                        // LOG_MAX_LINES (4000) and every line is a wrapped
+                        // two-label galley — laying all of them out each
+                        // frame made long sessions stutter. Older lines stay
+                        // in the ring; the counter above says how many.
+                        const RENDER_MAX: usize = 600;
+                        let hidden = a.log_hist.len().saturating_sub(RENDER_MAX);
+                        if hidden > 0 {
+                            ui.colored_label(
+                                ui.visuals().weak_text_color(),
+                                crate::i18n::fill(u.log_more, &[&hidden.to_string()]),
+                            );
+                        }
+                        for line in a.log_hist.iter().skip(hidden) {
                             // "[timestamp] rest": tint the timestamp part.
                             let split = line.find(']');
                             match split {
