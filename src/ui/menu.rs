@@ -446,14 +446,18 @@ fn menu_body(a: &mut App, ui: &mut egui::Ui, ctx: &Context, close: &mut bool) {
         if resp.changed() {
             a.settings.custom_grace_ms = secs * 1000;
             a.settings.grace_ms = a.settings.custom_grace_ms;
-            // Live-apply while dragging (the value already mutates through
-            // `secs`), but persist ONCE on release or for a typed value —
-            // a drag changes the number every frame and would rewrite the
-            // ini ~60×/s otherwise (same class the mic_sens slider avoids
-            // with its drag_stopped save).
-            if !resp.dragged() || resp.drag_stopped() {
+            // A typed value lands in the ini at once; a DRAG does not fire
+            // `changed()` on its release frame (egui clears DRAGGED and the
+            // value stops moving), so the persist rides the separate
+            // drag_stopped branch below — a per-frame save during the drag
+            // would rewrite the ini ~60×/s otherwise (same class the
+            // mic_sens slider avoids).
+            if !resp.dragged() {
                 a.settings.save();
             }
+        }
+        if resp.drag_stopped() {
+            a.settings.save();
         }
     }
 
@@ -802,6 +806,15 @@ fn menu_body(a: &mut App, ui: &mut egui::Ui, ctx: &Context, close: &mut bool) {
             // hide it here too, or it stays orphaned on screen until the
             // next restore (which would re-show it anyway).
             set_hint_visible(ctx, false);
+            // The toast's expiry check lives in the root's ui pass: with
+            // the root hidden it never runs and the toast window would
+            // hang on screen. draw_update_toast re-shows/re-arms it on
+            // restore (the shown flag decides).
+            if crate::win32::glass_window_exists("v2t_upd") {
+                crate::ui::widget::hide_update_toast(ctx);
+            }
+            // The welcome bubble is the same orphan class.
+            crate::ui::bubble::set_bubble_visible(ctx, false);
         }
         // Restoring plays the spawn animation like the tray toggle does;
         // the resting spot comes from the collapse preset or a capture.

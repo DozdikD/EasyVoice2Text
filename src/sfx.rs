@@ -75,18 +75,24 @@ impl Sfx {
         })
     }
 
-    /// Rising two-note chime (C6 → E6): recording started.
+    /// Rising two-note chime (C6 → E6): recording started. The whole chime
+    /// goes in as ONE push: three separate ones would let the drain consume
+    /// the first note while the second is still being appended (FIFO keeps
+    /// the order, but the queue cap could then trim across a half-written
+    /// chime).
     pub fn start(&self) {
-        self.push(&pluck(self.sr, 1046.5, 0.10, 0.20));
-        self.push(&vec![0.0; (self.sr / 40) as usize]);
-        self.push(&pluck(self.sr, 1318.5, 0.16, 0.24));
+        let mut buf = pluck(self.sr, 1046.5, 0.10, 0.20);
+        buf.extend(std::iter::repeat_n(0.0, (self.sr / 40) as usize));
+        buf.extend(pluck(self.sr, 1318.5, 0.16, 0.24));
+        self.push(&buf);
     }
 
     /// Falling two-note chime (E6 → C6): recording stopped.
     pub fn stop(&self) {
-        self.push(&pluck(self.sr, 1318.5, 0.10, 0.20));
-        self.push(&vec![0.0; (self.sr / 40) as usize]);
-        self.push(&pluck(self.sr, 1046.5, 0.18, 0.24));
+        let mut buf = pluck(self.sr, 1318.5, 0.10, 0.20);
+        buf.extend(std::iter::repeat_n(0.0, (self.sr / 40) as usize));
+        buf.extend(pluck(self.sr, 1046.5, 0.18, 0.24));
+        self.push(&buf);
     }
 
     /// Queue a mono tone, expanded to the device channel count.

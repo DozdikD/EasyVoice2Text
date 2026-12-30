@@ -3,6 +3,9 @@
 //! tray/window icons are drawn separately in win32.rs (make_mic_icon).
 
 fn main() {
+    // Re-run the resource step when the icon changes (without it cargo
+    // caches the build script and a new app.ico never lands in the exe).
+    println!("cargo:rerun-if-changed=assets/app.ico");
     #[cfg(windows)]
     {
         let mut res = winres::WindowsResource::new();

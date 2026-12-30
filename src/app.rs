@@ -700,6 +700,10 @@ pub fn start_recording() {
             // release event that would clear them may never come.
             a.ptt_rec = false;
             a.toggle_hold = false;
+            // Voice mode retries on the NEXT loud chunk — without a cooldown
+            // a persistently failing session (broken pack) would re-enter
+            // start_recording every ~1 s and spam the log.
+            a.voice_cooldown = Some(Instant::now());
             log_line(&crate::i18n::fill(u.session_fail, &[&e]));
             return;
         }
@@ -1114,6 +1118,10 @@ impl eframe::App for VoiceApp {
         // Periodic re-checks repeat the same tag: log every time, but toast
         // only when the found tag actually changed.
         while let Ok(tag) = self.app.update_rx.try_recv() {
+            // Log EVERY found tag, even one the gate below drops: the tray
+            // console is the only record that a check ran at all.
+            let u = crate::i18n::ui(&self.app.settings.lang);
+            log_line(&crate::i18n::fill(u.update_log, &[&tag]));
             // An update is already running (status window up) or the exit
             // is armed: a late-found tag would only flash the badge/toast
             // for a frame before the restart swaps the process — and the
@@ -1121,8 +1129,6 @@ impl eframe::App for VoiceApp {
             if self.app.upd_status.is_some() || self.app.quitting {
                 continue;
             }
-            let u = crate::i18n::ui(&self.app.settings.lang);
-            log_line(&crate::i18n::fill(u.update_log, &[&tag]));
             if self.app.update.as_deref() != Some(tag.as_str()) {
                 self.app.update = Some(tag);
                 // Arm at NOW: the toast's expiry check measures 20 s of
@@ -1492,7 +1498,18 @@ impl eframe::App for VoiceApp {
                 .preview_until
                 .is_some_and(|t| std::time::Instant::now() < t)
             || ((self.app.rec_fade > 0.02) != (self.app.mode() == Mode::Recording))
-            || (self.app.settings.hint_enabled && !self.app.hint_done)
+            // The hint timer and the toast deadline only advance inside ui
+            // passes — a hidden root (tray) runs none, so polling for them
+            // there would burn 16 ms frames with nothing to animate. The
+            // status window above is a SEPARATE viewport that stays up
+            // while the root hides, so it keeps its own ungated cadence.
+            || ((self.app.settings.overlay_visible || self.app.mode() == Mode::Recording)
+                && ((self.app.settings.hint_enabled && !self.app.hint_done)
+                    || self
+                        .app
+                        .update_toast_until
+                        .is_some_and(|t| t.elapsed().as_secs_f32() < 20.0)
+                    || self.app.welcome_at.is_some()))
             // A failed status window is static text: the 16 ms cadence
             // would burn CPU on an animation that never plays. The
             // running stages (download progress) still need it.
@@ -1500,12 +1517,7 @@ impl eframe::App for VoiceApp {
                 .app
                 .upd_status
                 .as_ref()
-                .is_some_and(|s| !matches!(s, crate::update::Stage::Failed(_)))
-            || self
-                .app
-                .update_toast_until
-                .is_some_and(|t| t.elapsed().as_secs_f32() < 20.0)
-            || self.app.welcome_at.is_some();
+                .is_some_and(|s| !matches!(s, crate::update::Stage::Failed(_)));
         ctx.request_repaint_after(Duration::from_millis(if animating {
             16
         } else if self.app.mode() == Mode::Recording

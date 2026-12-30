@@ -697,6 +697,10 @@ unsafe extern "system" fn kbd_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT
                         let _ = tx.send((k.vkCode, mods));
                     }
                 });
+                // The hook SWALLOWS the key (winit never sees it), so a
+                // quiet UI would only drain the combo at its 1 s poll:
+                // wake it now and the capture ends on the key itself.
+                wake_ui();
                 return 1; // swallow everything while capturing
             }
         }
@@ -899,7 +903,10 @@ fn wake_ui() {
 unsafe extern "system" fn tray_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if msg == WM_TRAY {
         let now = unsafe { GetTickCount64() };
-        match lp as u32 {
+        // LOWORD only: the tray callback's lParam can carry key-modifier
+        // flags in the higher word (a click while Ctrl/Shift is held), and
+        // the raw value would miss every WM_LBUTTON* arm.
+        match (lp & 0xFFFF) as u32 {
             WM_LBUTTONDOWN => {
                 // A fresh press invalidates a stuck TRAY_DBL_CONSUME: if
                 // the UP#2 of a double-click never arrived (menu grabbed

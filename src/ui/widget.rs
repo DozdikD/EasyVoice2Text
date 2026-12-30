@@ -264,6 +264,10 @@ pub fn draw_widget(a: &mut App, ctx: &Context, ui: &mut egui::Ui) {
                             ViewportCommand::Visible(false),
                         );
                     }
+                    // And the welcome bubble: a collapse during the
+                    // welcome (0.8–7.3 s) would otherwise freeze it on
+                    // screen until the next restore.
+                    crate::ui::bubble::set_bubble_visible(ctx, false);
                     (0.0, 0.0)
                 } else {
                     // pop = 1 - s keeps sc = 0.35 + 0.65 * pop inside the
@@ -605,6 +609,17 @@ pub fn draw_widget(a: &mut App, ctx: &Context, ui: &mut egui::Ui) {
         a.hint_done = true;
         crate::ui::shared::set_hint_visible(ctx, false);
     }
+}
+
+/// Hide the update-toast window from OUTSIDE its own pass: the hide_mic
+/// path hides the root without another ui frame, and the toast's expiry
+/// check (which hides it) never runs while the root is hidden. Callers
+/// guard with glass_window_exists.
+pub fn hide_update_toast(ctx: &Context) {
+    ctx.send_viewport_cmd_to(
+        egui::ViewportId::from_hash_of("v2t_upd"),
+        ViewportCommand::Visible(false),
+    );
 }
 
 /// Gesture hint: a small glass tooltip beside the widget explaining the
