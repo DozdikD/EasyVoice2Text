@@ -2,6 +2,21 @@
 
 All notable changes to this project, tagged in git (`vX.Y.Z`).
 
+## [1.5.6] - 2026-12-31
+
+- **Minor bug fixes**:
+  - the update check no longer reports «update check failed» when the
+    installed build equals the latest release (up-to-date and failed
+    outcomes were conflated);
+  - the update-check result is now always logged: «update: vX» when a
+    newer release exists, «up to date» when there is none;
+  - the auto-stop pause now really lasts the chosen grace: trailing
+    word/end-of-utterance ASR events arrive up to a second after the
+    voice ends and used to re-arm the countdown from their arrival
+    time, stretching a 5 s pause to ~5.7 s; pushes are counted from
+    the last voiced moment instead, and the auto-stop logs its actual
+    pause and the event that armed the deadline last.
+
 ## [1.5.5] - 2026-12-31
 
 - **Window-lifecycle fixes** (first-open flash hunt):
