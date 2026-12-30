@@ -720,6 +720,9 @@ pub fn draw_update_toast(a: &mut App, ctx: &Context) {
 /// Last download sample (instant, bytes done) for the speed/ETA line.
 static DL_HIST: std::sync::Mutex<Option<(std::time::Instant, usize)>> =
     std::sync::Mutex::new(None);
+/// Last computed speed/ETA line. Kept between frames so the label does not
+/// blink on the ticks without progress; the window size stays fixed anyway.
+static DL_LINE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
 /// Status window of a running update: the current stage label plus a
 /// download progress bar. Centered on screen; it stays up until the app
@@ -730,71 +733,91 @@ pub fn draw_update_status(a: &mut App, ctx: &Context) {
     };
     let light = a.theme_light;
     let u = crate::i18n::ui(&a.settings.lang);
-    let (text, frac, line2) = match &stage {
+    let (text, frac) = match &stage {
         crate::update::Stage::Download(done, total) => {
             // Speed and ETA from the previous sample of the same download.
-            let mut line2 = None;
+            // The result is cached in DL_LINE so the label keeps showing
+            // between progress ticks instead of blinking.
             if *total > 0 {
                 let now = std::time::Instant::now();
                 let mut hist = DL_HIST.lock().unwrap();
-                if let Some((t0, d0)) = *hist
-                    && now.duration_since(t0).as_secs_f32() > 0.05
-                    && *done >= d0
-                {
-                    let speed = (*done - d0) as f32
-                        / now.duration_since(t0).as_secs_f32();
-                    if speed > 1.0 {
-                        let left = (*total as f32 - *done as f32) / speed;
-                        let dmb = format!("{:.1}", *done as f32 / 1_048_576.0);
-                        let tmb = format!("{:.1}", *total as f32 / 1_048_576.0);
-                        let smb = format!("{:.1}", speed / 1_048_576.0);
-                        let eta = left.ceil().to_string();
-                        line2 = Some(crate::i18n::fill(
-                            u.upd_dl_line2,
-                            &[&dmb, &tmb, &smb, &eta],
-                        ));
+                let resample;
+                if let Some((t0, d0)) = *hist {
+                    let dt = now.duration_since(t0).as_secs_f32();
+                    if *done > d0 && dt > 0.05 {
+                        let speed = (*done - d0) as f32 / dt;
+                        if speed > 1.0 {
+                            let left = (*total as f32 - *done as f32) / speed;
+                            let dmb = format!("{:.1}", *done as f32 / 1_048_576.0);
+                            let tmb = format!("{:.1}", *total as f32 / 1_048_576.0);
+                            let smb = format!("{:.1}", speed / 1_048_576.0);
+                            let eta = left.ceil().to_string();
+                            *DL_LINE.lock().unwrap() = Some(crate::i18n::fill(
+                                u.upd_dl_line2,
+                                &[&dmb, &tmb, &smb, &eta],
+                            ));
+                        }
                     }
+                    // Resample only on real progress: the UI redraws between
+                    // ticks with the same `done`, and overwriting the sample
+                    // there would always yield 0 B/s.
+                    resample = *done != d0;
+                } else {
+                    resample = true;
                 }
-                *hist = Some((now, *done));
+                if resample {
+                    *hist = Some((now, *done));
+                }
             }
             if *total > 0 {
                 (
                     crate::i18n::fill(u.upd_dl, &[&(done * 100 / total).to_string()]),
                     Some(*done as f32 / *total as f32),
-                    line2,
                 )
             } else {
                 // Size unknown yet: plain label, no bar.
                 (
                     u.upd_dl.replace(" {}", "").replace("{}", ""),
                     None,
-                    line2,
                 )
             }
         }
         crate::update::Stage::Unpack => {
             *DL_HIST.lock().unwrap() = None;
-            (u.upd_unpack.to_string(), None, None)
+            *DL_LINE.lock().unwrap() = None;
+            (u.upd_unpack.to_string(), None)
         }
         crate::update::Stage::Install => {
             *DL_HIST.lock().unwrap() = None;
-            (u.upd_install.to_string(), None, None)
+            *DL_LINE.lock().unwrap() = None;
+            (u.upd_install.to_string(), None)
         }
         crate::update::Stage::Restart => {
             *DL_HIST.lock().unwrap() = None;
-            (u.upd_restart.to_string(), None, None)
+            *DL_LINE.lock().unwrap() = None;
+            (u.upd_restart.to_string(), None)
         }
         crate::update::Stage::Failed(e) => {
             *DL_HIST.lock().unwrap() = None;
-            (crate::i18n::fill(u.update_err, &[e]), None, None)
+            *DL_LINE.lock().unwrap() = None;
+            (crate::i18n::fill(u.update_err, &[e]), None)
         }
+    };
+    // Shown (or blank while the first speed sample is pending) on every
+    // frame of the download stage: the label never blinks away.
+    let line2 = if matches!(stage, crate::update::Stage::Download(_, _)) {
+        DL_LINE.lock().unwrap().clone().unwrap_or_default()
+    } else {
+        String::new()
     };
     // A failed update parks here until the user clicks the window away;
     // clicking restores the widget and the console.
     let failed = matches!(stage, crate::update::Stage::Failed(_));
     let mut dismiss = false;
-    // Extra room for the speed/ETA line when it is shown.
-    let (w, h) = (300.0, if line2.is_some() { 122.0 } else { 96.0 });
+    // Fixed size for every stage and every download tick: the window never
+    // resizes mid-update, and the (possibly blank) detail line keeps its
+    // slot so the layout stays put.
+    let (w, h) = (320.0, 122.0);
     let screen = screen_rect_pt(ctx);
     let pos = egui::pos2(screen.center().x - w / 2.0, screen.center().y - h / 2.0);
     let mut builder = egui::ViewportBuilder::default()
@@ -837,13 +860,11 @@ pub fn draw_update_status(a: &mut App, ctx: &Context) {
                     ui.vertical(|ui| {
                         ui.add_space(4.0);
                         ui.label(egui::RichText::new(&text).color(fg).size(13.0));
-                        if let Some(l2) = &line2 {
-                            ui.label(
-                                egui::RichText::new(l2)
-                                    .color(ui.visuals().weak_text_color())
-                                    .size(11.0),
-                            );
-                        }
+                        ui.label(
+                            egui::RichText::new(&line2)
+                                .color(ui.visuals().weak_text_color())
+                                .size(11.0),
+                        );
                         if let Some(f) = frac {
                             ui.add_space(6.0);
                             ui.add(egui::ProgressBar::new(f).animate(true));
