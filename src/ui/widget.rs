@@ -603,6 +603,13 @@ pub fn draw_widget(a: &mut App, ctx: &Context, ui: &mut egui::Ui) {
             crate::asr::refresh_packs();
             a.menu_at = Some(std::time::Instant::now());
             a.menu_ready = false;
+        } else {
+            // Closing via this toggle must clear the slide deadline too
+            // (every other close path does): a stale `menu_at` would keep
+            // the animating gate at 16 ms forever — the app never falls
+            // back to the 1 s idle poll.
+            a.menu_at = None;
+            a.menu_ready = false;
         }
         // Idle widget renders no frames; without a repaint the menu
         // viewport would never appear.
@@ -611,8 +618,9 @@ pub fn draw_widget(a: &mut App, ctx: &Context, ui: &mut egui::Ui) {
     // A widget gesture dismisses the hint for this run. A drag that moved
     // the window keeps it: dragging the disc is not "looking at the
     // hint", and the hint should survive until a real click or the 5 s
-    // timeout.
-    if !a.hint_done && ((clicked && !a.drag_moved && !absorbed) || secondary) {
+    // timeout. The secondary gate mirrors the menu toggle above: a right
+    // DRAG is not a gesture at the hint either.
+    if !a.hint_done && ((clicked && !a.drag_moved && !absorbed) || (secondary && !a.drag_moved)) {
         a.hint_done = true;
         crate::ui::shared::set_hint_visible(ctx, false);
     }

@@ -1308,6 +1308,12 @@ impl eframe::App for VoiceApp {
                         ctx.request_repaint();
                         return;
                     }
+                } else {
+                    // Idle again: reset the wait clock so a SECOND paste
+                    // worker spawned before the exit gets its own fresh
+                    // 2 s budget instead of inheriting the first one's
+                    // (already expired) observation.
+                    PASTE_WAIT_SINCE.store(u64::MAX, Ordering::Relaxed);
                 }
                 remove_tray();
                 ctx.send_viewport_cmd(ViewportCommand::Close);

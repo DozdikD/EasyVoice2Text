@@ -90,9 +90,6 @@ fn main() {
         return;
     }
 
-    // Re-point the autostart Run value at this exe (a moved build would
-    // otherwise keep launching from its old path).
-    win32::set_autostart(settings.autostart);
     let host = cpal::default_host();
     let (audio_tx, audio_rx) = mpsc::channel::<Vec<f32>>();
     let (hotkey_tx, hotkey_rx) = mpsc::channel::<(GlobalHotKeyEvent, bool)>();
@@ -146,6 +143,12 @@ fn main() {
             // App pointer).
             *app::LANG_MIRROR.lock().unwrap_or_else(|e| e.into_inner()) =
                 boxed.app.settings.lang.clone();
+            // Re-point the autostart Run value at this exe (a moved build
+            // would otherwise keep launching from its old path). AFTER the
+            // APP pointer, LOG_TX and the language mirror exist: a registry
+            // failure is logged through log_line, which drops silently
+            // (and in the wrong language) before App::new installs them.
+            win32::set_autostart(boxed.app.settings.autostart);
             // Start with the right theme; logic() keeps it in sync afterwards.
             theme::apply_theme(&cc.egui_ctx, app::app().theme_light);
             style_widget_window(app::app().theme_light);

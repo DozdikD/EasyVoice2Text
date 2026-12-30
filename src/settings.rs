@@ -118,6 +118,19 @@ impl Default for Settings {
     }
 }
 
+/// Parse an ini boolean, keeping `cur` on an unparseable value: the
+/// file follows the same last-valid-wins rule as the numeric keys, so a
+/// hand-edited garbage duplicate cannot silently flip a setting back.
+fn bool_val(cur: bool, v: &str) -> bool {
+    if v.eq_ignore_ascii_case("true") || v == "1" {
+        true
+    } else if v.eq_ignore_ascii_case("false") || v == "0" {
+        false
+    } else {
+        cur
+    }
+}
+
 impl Settings {
     fn path() -> Option<PathBuf> {
         std::env::var_os("APPDATA")
@@ -202,9 +215,11 @@ impl Settings {
                         s.hotkey = hk;
                     }
                 }
-                "ptt" => s.ptt = v.eq_ignore_ascii_case("true") || v == "1",
-                "autostop" => s.autostop = v.eq_ignore_ascii_case("true") || v == "1",
-                "sounds" => s.sounds = v.eq_ignore_ascii_case("true") || v == "1",
+                // Last valid value wins (same rule as overlay_x/theme): a
+                // garbage duplicate must not silently reset the flag.
+                "ptt" => s.ptt = bool_val(s.ptt, v),
+                "autostop" => s.autostop = bool_val(s.autostop, v),
+                "sounds" => s.sounds = bool_val(s.sounds, v),
                 "grace_ms" => {
                     if let Ok(ms) = v.parse::<u64>() {
                         s.grace_ms = ms;
@@ -259,8 +274,8 @@ impl Settings {
                         s.overlay_ppp = Some(v);
                     }
                 }
-                "overlay_visible" => s.overlay_visible = v.eq_ignore_ascii_case("true") || v == "1",
-                "log_visible" => s.log_visible = v.eq_ignore_ascii_case("true") || v == "1",
+                "overlay_visible" => s.overlay_visible = bool_val(s.overlay_visible, v),
+                "log_visible" => s.log_visible = bool_val(s.log_visible, v),
                 // Last valid value wins (same rule as overlay_x/y): a broken
                 // duplicate or a hand-edited "theme=bright" after a good one
                 // must not silently reset the saved theme back to auto.
@@ -270,9 +285,9 @@ impl Settings {
                     "dark" => s.theme = Some(false),
                     _ => {}
                 },
-                "hint_enabled" => s.hint_enabled = v.eq_ignore_ascii_case("true") || v == "1",
-                "autostart" => s.autostart = v.eq_ignore_ascii_case("true") || v == "1",
-                "voice_mode" => s.voice_mode = v.eq_ignore_ascii_case("true") || v == "1",
+                "hint_enabled" => s.hint_enabled = bool_val(s.hint_enabled, v),
+                "autostart" => s.autostart = bool_val(s.autostart, v),
+                "voice_mode" => s.voice_mode = bool_val(s.voice_mode, v),
                 "max_rec_secs" => {
                     if let Ok(v) = v.parse::<u32>() {
                         s.max_rec_secs = v;

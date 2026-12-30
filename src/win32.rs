@@ -115,6 +115,7 @@ pub fn system_lang() -> &'static str {
 /// admin rights). Idempotent — safe to call on every launch to re-point a
 /// moved build at its new path.
 pub fn set_autostart(on: bool) {
+    use windows_sys::Win32::Foundation::ERROR_FILE_NOT_FOUND;
     use windows_sys::Win32::System::Registry::{
         HKEY_CURRENT_USER, KEY_SET_VALUE, RegCloseKey, RegDeleteValueW, RegOpenKeyExW,
         RegSetValueExW, REG_SZ,
@@ -160,10 +161,10 @@ pub fn set_autostart(on: bool) {
                 }
             }
         } else {
-            // ERROR_FILE_NOT_FOUND (2) on a missing value is the normal
-            // second-off case: idempotent off, nothing to report.
+            // A missing value on the second-off is the normal case:
+            // idempotent off, nothing to report.
             let rc = RegDeleteValueW(h, name.as_ptr());
-            if rc != 0 && rc != 2 {
+            if rc != 0 && rc != ERROR_FILE_NOT_FOUND {
                 let u = crate::i18n::ui(&hook_lang());
                 crate::app::log_line(&crate::i18n::fill(u.autostart_err, &[&rc]));
             }

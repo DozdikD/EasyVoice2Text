@@ -301,7 +301,11 @@ fn fetch_zip(dir: &std::path::Path) -> Result<usize, String> {
                 Err(e) => return Err(e.to_string()),
             }
             let done = std::fs::metadata(&zip).map(|m| m.len()).unwrap_or(0) as usize;
-            send_stage(Stage::Download(done, size));
+            // Clamped: a replaced (bigger) asset makes `done` outrun the
+            // stale total — the label would read "103 %" and the ETA go
+            // negative. The fetch itself still accepts the file (the
+            // tar check below validates it on its own terms).
+            send_stage(Stage::Download(done.min(size), size));
             std::thread::sleep(std::time::Duration::from_millis(150));
         };
         // A failed or truncated download must retry: a short file still
@@ -372,6 +376,20 @@ fn tar_lists(zip: &std::path::Path) -> bool {
 /// free by the time the child checks it. Blocks for the whole transfer —
 /// the caller runs it on a worker thread.
 pub fn apply(_tag: &str, lang: &str) -> Result<(), String> {
+    // Sweep the previous updates' trees first: each run leaves a
+    // per-pid directory (zip + unpacked exe + models, ~80 MB) behind,
+    // and a NEW process never revisits the old pid's directory — without
+    // this sweep every update leaks its tree into %TEMP% forever. A
+    // directory another process is still writing simply fails to remove
+    // (sharing violation) and survives, keeping the no-clobber promise
+    // below.
+    if let Ok(rd) = std::fs::read_dir(std::env::temp_dir()) {
+        for e in rd.flatten() {
+            if e.file_name().to_string_lossy().starts_with("EasyVoice2Text-update-") {
+                let _ = std::fs::remove_dir_all(e.path());
+            }
+        }
+    }
     // A per-process temp dir: two overlapping updates (or two app
     // profiles) must not remove_dir_all each other's in-flight files.
     let dir = std::env::temp_dir()
