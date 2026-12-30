@@ -615,9 +615,9 @@ pub fn draw_hint(a: &mut App, ctx: &Context) {
 /// it lives 20 s after the check finds something (the green menu badge
 /// stays regardless) and yields to the welcome toast while that one is up.
 pub fn draw_update_toast(a: &mut App, ctx: &Context) {
-    if a.update.is_none() {
+    let Some(tag) = a.update.clone() else {
         return;
-    }
+    };
     let until = match a.update_toast_until {
         Some(t) => t,
         None => return,
@@ -635,10 +635,13 @@ pub fn draw_update_toast(a: &mut App, ctx: &Context) {
     let screen = screen_rect_pt(ctx);
     let light = a.theme_light;
     let u = crate::i18n::ui(&a.settings.lang);
-    let text = u.update_toast;
-    // Size the bubble to its text (rough metric: ~6.5 px per glyph at
-    // size 12 plus padding), clamped so tiny/huge strings stay sane.
-    let (w, h) = ((text.chars().count() as f32 * 6.5 + 28.0).clamp(240.0, 420.0), 34.0);
+    let text = crate::i18n::fill(u.update_toast, &[&tag]);
+    // Size the bubble to its content: the text plus room for the blue
+    // "New" badge (~46 px) and the frame margins, clamped to sane bounds.
+    let (w, h) = (
+        (text.chars().count() as f32 * 6.5 + 28.0 + 46.0).clamp(240.0, 460.0),
+        34.0,
+    );
     let x = if wr.max.x + 8.0 + w <= screen.max.x {
         wr.max.x + 8.0
     } else {
@@ -684,7 +687,22 @@ pub fn draw_update_toast(a: &mut App, ctx: &Context) {
                 )
                 .show(ui, |ui| {
                     ui.centered_and_justified(|ui| {
-                        ui.label(egui::RichText::new(text).color(fg).size(12.0));
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 8.0;
+                            egui::Frame::new()
+                                .fill(Color32::from_rgb(0, 120, 212))
+                                .corner_radius(egui::CornerRadius::same(8))
+                                .inner_margin(egui::Margin::symmetric(8, 2))
+                                .show(ui, |ui| {
+                                    ui.label(
+                                        egui::RichText::new(u.update_new)
+                                            .size(11.0)
+                                            .strong()
+                                            .color(Color32::WHITE),
+                                    );
+                                });
+                            ui.label(egui::RichText::new(&text).color(fg).size(12.0));
+                        });
                     });
                 });
         },
