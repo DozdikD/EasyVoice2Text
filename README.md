@@ -106,7 +106,7 @@
 
 **Окно**
 
-- **Обновления** — приложение сверяется с GitHub при запуске, потом каждые полчаса. Есть новее — тост «Новая версия vX.Y.Z» под виджетом (20 с) и зелёный бейдж на кнопке «Обновить»; клик скачивает zip с прогресс-баром, распаковывает, подменяет exe и перезапускает в новый билд. Нет обновления — кнопка серая: «Обновлений нет». Итог проверки виден в консоли отладки.
+- **Обновления** — проверка GitHub при запуске и каждые полчаса; новая версия — тост под виджетом и активная кнопка «Обновить» (скачает, распакует и перезапустит в новый билд). Нет обновления — кнопка серая.
 - **Автозапуск с Windows** — тумблер пишет путь к exe в автозагрузку (HKCU `Run`; перенёс сборку — просто переключи, запись в реестре обновится).
 - **Свернуть в трей** — виджет исчезает, иконка остаётся в трее.
 - **Подсказка жестов** — тултип с жестами при запуске (висит 5 с или пока не кликнешь).
@@ -279,7 +279,7 @@ Groups mirror the menu's own sections.
 
 **Window**
 
-- **Updates** — the app checks GitHub at launch, then every 30 minutes. A newer release shows a «New version vX.Y.Z» toast under the widget (20 s) and a green badge on the **Update** button; clicking it downloads the zip with a progress bar, unpacks, swaps the exe and relaunches into the new build. No update → the button is grey: «No updates». The check result is visible in the debug console.
+- **Updates** — GitHub check at launch and every 30 minutes; a newer release shows a toast under the widget and activates the **Update** button (downloads, unpacks and relaunches into the new build). No update → the button is grey.
 - **Start with Windows** — the toggle writes the exe path to autostart (HKCU `Run`; moved the build — just flip the toggle, the entry updates).
 - **Collapse to tray** — the widget disappears, the icon stays in the tray.
 - **Gestures hint** — a tooltip with gestures at launch (shows for 5 s or until you click).
