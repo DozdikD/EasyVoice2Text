@@ -2,6 +2,20 @@
 
 All notable changes to this project, tagged in git (`vX.Y.Z`).
 
+## [1.5.3] - 2026-12-30
+
+- **Pause presets**: the autostop silence choices are now 2 / 5 / 10 s
+  (a faster 2 s option for snappy dictation); the custom 1-60 s slider is
+  unchanged.
+- **Minor bug fixes** (full-code audit):
+  - the mic level ring now decays when the audio device starves instead of
+    freezing at the last loud value, so the silence timer always arms;
+  - the mic sensitivity slider persists to the ini once on release instead
+    of rewriting the file on every dragged frame (~60 writes/s);
+  - the live-transcription bubble borrows its static "listening" label
+    instead of re-allocating it on every recorded frame;
+  - the release-asset parser skips the full download-url key (off-by-one).
+
 ## [1.5.2] - 2026-12-30
 
 - **Memory optimization**: the eframe renderer switched from wgpu/DX12 to
