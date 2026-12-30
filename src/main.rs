@@ -34,6 +34,9 @@ use theme::install_fonts;
 use ui::shared::widget_options;
 use win32::{set_dpi_awareness, style_widget_window};
 
+/// Interval between periodic update checks (30 min).
+const CHECK_EVERY_SECS: u64 = 30 * 60;
+
 /// Minimal stderr logger for `EV2T_LOG=1`: eframe and egui log the window
 /// lifecycle (viewport/window creation, recreation, removal) at `debug`
 /// level; under the windows subsystem those lines vanish without one.
@@ -164,17 +167,27 @@ fn main() {
             win32::start_hook_thread(win32::AppPtr(&mut boxed.app), key_tx, cc.egui_ctx.clone());
             audio::open_mic();
             app::log_line(&i18n::fill(u.ready, &[&rec_hk]));
-            // Update check ~2 s after launch: a slow network never delays
-            // the window; a newer release lands as a toast + menu badge.
+            // Update check ~2 s after launch, then every 30 min: a slow
+            // network never delays the window; a newer release lands as a
+            // toast + menu badge. The periodic re-check notices a release
+            // published while the app runs, without a restart.
             {
                 let ctx = cc.egui_ctx.clone();
                 let lang = a.settings.lang.clone();
                 std::thread::spawn(move || {
-                    std::thread::sleep(std::time::Duration::from_secs(2));
-                    crate::update::spawn_check(lang);
-                    // The check worker reports through the channel; nudge
-                    // the UI so the toast appears without waiting a frame.
-                    ctx.request_repaint();
+                    let mut first = true;
+                    loop {
+                        std::thread::sleep(std::time::Duration::from_secs(if first {
+                            2
+                        } else {
+                            CHECK_EVERY_SECS
+                        }));
+                        first = false;
+                        crate::update::spawn_check(lang.clone());
+                        // The check worker reports through the channel; nudge
+                        // the UI so the toast appears without waiting a frame.
+                        ctx.request_repaint();
+                    }
                 });
             }
             Ok(boxed)

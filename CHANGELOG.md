@@ -2,6 +2,14 @@
 
 All notable changes to this project, tagged in git (`vX.Y.Z`).
 
+## [1.5.8] - 2026-12-31
+
+- **Periodic update checks**: the GitHub release check now repeats every
+  30 minutes instead of running once at launch, so a release published
+  while the app is up is noticed without a restart. The toast still
+  appears only when the found version actually changes; every check
+  result stays logged in the debug console.
+
 ## [1.5.7] - 2026-12-31
 
 - **Minor bug fixes** (fourth audit pass):

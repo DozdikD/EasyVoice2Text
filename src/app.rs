@@ -981,13 +981,17 @@ impl eframe::App for VoiceApp {
 
         // Update check result (worker thread): a newer tag arms the toast
         // and the green menu badge; a failed check logged inside the worker.
+        // Periodic re-checks repeat the same tag: log every time, but toast
+        // only when the found tag actually changed.
         while let Ok(tag) = self.app.update_rx.try_recv() {
             let u = crate::i18n::ui(&self.app.settings.lang);
             log_line(&crate::i18n::fill(u.update_log, &[&tag]));
-            self.app.update = Some(tag);
-            self.app.update_toast_until =
-                Some(Instant::now() + Duration::from_secs(20));
-            ctx.request_repaint();
+            if self.app.update.as_deref() != Some(tag.as_str()) {
+                self.app.update = Some(tag);
+                self.app.update_toast_until =
+                    Some(Instant::now() + Duration::from_secs(20));
+                ctx.request_repaint();
+            }
         }
         // Update-pipeline stages: drive the status window (download %,
         // unpack, install, restart).
