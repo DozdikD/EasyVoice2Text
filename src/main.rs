@@ -26,7 +26,6 @@ mod win32;
 
 use std::sync::mpsc;
 
-use eframe::egui_wgpu::{self, wgpu};
 use global_hotkey::GlobalHotKeyEvent;
 
 use app::{App, VoiceApp};
@@ -45,12 +44,6 @@ fn main() {
         return;
     }
     set_dpi_awareness();
-
-    // Present through a DirectComposition visual instead of a raw HWND
-    // swapchain (wgpu DxgiFromVisual): DWM composites the surface as a
-    // visual, which keeps live resizing smooth and supports the
-    // transparent glass windows.
-    unsafe { std::env::set_var("WGPU_DX12_PRESENTATION_SYSTEM", "Visual") };
 
     let settings = Settings::load();
     // Models come after settings: the saved language picks the model pack
@@ -82,17 +75,8 @@ fn main() {
     let (ust_tx, ust_rx) = mpsc::channel::<update::Stage>();
     update::install_status_tx(ust_tx);
 
-    // Force the DX12 backend: wgpu would otherwise pick Vulkan on Windows,
-    // whose resize path hangs/janks (egui #7718) and whose presentation
-    // makes the env var above a no-op. DX12 + DComp composites smoothly.
-    let mut wgpu_setup = egui_wgpu::WgpuSetupCreateNew::without_display_handle();
-    wgpu_setup.instance_descriptor.backends = wgpu::Backends::DX12;
     let options = eframe::NativeOptions {
         viewport: widget_options(),
-        wgpu_options: egui_wgpu::WgpuConfiguration {
-            wgpu_setup: egui_wgpu::WgpuSetup::CreateNew(wgpu_setup),
-            ..Default::default()
-        },
         ..Default::default()
     };
 

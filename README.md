@@ -33,9 +33,9 @@
 
 - **ГПУ не нужна**: распознавание целиком на CPU. tinyasr — чистый Rust со
   своими SIMD-кернелами (AVX-512 VNNI / AVX2 / AVX на x86_64, NEON / dotprod
-  на ARM) и INT4-моделью. По памяти: приложение в простое держит ~375 MB
-  RAM (большинство — стек интерфейса egui/DX12, не модель), первая запись
-  загружает tinyasr (+~60 MB) — рабочий режим ~430 MB.
+  на ARM) и INT4-моделью. По памяти: приложение в простое держит ~200 MB
+  RAM (большинство — стек интерфейса egui/glow, не модель), первая запись
+  загружает tinyasr (+~40 MB) — рабочий режим ~240 MB.
 - **Скорость с запасом**: десятки× realtime — речь переводится в текст
   мгновенно даже на слабом железе.
 - ГПУ участвует только в отрисовке интерфейса (виджет, пузырь, меню) — на
@@ -179,9 +179,9 @@ folder — done.
 
 - **No GPU required**: recognition runs entirely on the CPU. tinyasr is pure
   Rust with its own SIMD kernels (AVX-512 VNNI / AVX2 / AVX on x86_64,
-  NEON / dotprod on ARM) and an INT4 model. Memory: the app idles at ~375 MB
-  of RAM (most of it the egui/DX12 UI stack, not the model), the first
-  recording loads tinyasr (+~60 MB) — ~430 MB in regular use.
+  NEON / dotprod on ARM) and an INT4 model. Memory: the app idles at ~200 MB
+  of RAM (most of it the egui/glow UI stack, not the model), the first
+  recording loads tinyasr (+~40 MB) — ~240 MB in regular use.
 - **Speed to spare**: dozens× realtime — speech turns into text instantly
   even on weak hardware.
 - The GPU only draws the UI (widget, bubble, menu) — it does not affect
