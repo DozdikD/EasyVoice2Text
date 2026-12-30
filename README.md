@@ -57,6 +57,7 @@
 2. tinyasr стримит транскрипцию в «пузырь» над виджетом — слова видны в реальном времени.
 3. По остановке текст копируется в буфер и отправляется `Ctrl+V` в окно, которое было активно в момент старта записи.
 4. **Автоостоп**: запись сама заканчивается после тишины — пауза настраивается (2 / 5 / 10 с или своя, 1–60 с). Таймер идёт от последнего звука: голос его ставит на паузу.
+5. **Обновления**: приложение сверяется с GitHub при запуске, потом каждые полчаса; новая версия — тост под виджетом и активная кнопка «Обновить» в меню.
 
 ## 🖱️ Жесты и управление
 
@@ -206,6 +207,7 @@ language packs out of the box.
 2. tinyasr streams the transcription into a «bubble» above the widget — words appear in real time.
 3. On stop, the text is copied to the clipboard and sent as `Ctrl+V` to the window that was active when recording started.
 4. **Autostop**: recording ends on its own after silence — the pause is configurable (2 / 5 / 10 s or a custom 1–60 s). The timer counts from the last sound: your voice resets it.
+5. **Updates**: the app checks GitHub at launch, then every 30 minutes; a newer release shows a toast under the widget and activates the **Update** button in the menu.
 
 ## 🖱️ Gestures and controls
 
