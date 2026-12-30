@@ -33,7 +33,9 @@
 
 - **ГПУ не нужна**: распознавание целиком на CPU. tinyasr — чистый Rust со
   своими SIMD-кернелами (AVX-512 VNNI / AVX2 / AVX на x86_64, NEON / dotprod
-  на ARM) и INT4-моделью; на весь инференс уходит ~120 MB RAM.
+  на ARM) и INT4-моделью. По памяти: приложение в простое держит ~375 MB
+  RAM (большинство — стек интерфейса egui/DX12, не модель), первая запись
+  загружает tinyasr (+~60 MB) — рабочий режим ~430 MB.
 - **Скорость с запасом**: десятки× realtime — речь переводится в текст
   мгновенно даже на слабом железе.
 - ГПУ участвует только в отрисовке интерфейса (виджет, пузырь, меню) — на
@@ -90,7 +92,7 @@
 
 1. Скачай релиз ([releases](https://github.com/DozdikD/EasyVoice2Text/releases)) и распакуй, например в `C:\Tools\EasyVoice2Text`.
 2. Запусти `EasyVoice2Text.exe`.
-3. Модель (~36 MB) лежат в папке `models\` рядом с exe и скачиваются отдельно — приложение ищет их при старте.
+3. Модель (~39 MB) лежит в папке `models\` рядом с exe и едет в архиве релиза — приложение ищет их при старте.
 
 Первый запуск определяет язык системы (рус ↔ англ) и строит список языков по наличию `.tzf`-паков в `models\`.
 
@@ -177,8 +179,9 @@ folder — done.
 
 - **No GPU required**: recognition runs entirely on the CPU. tinyasr is pure
   Rust with its own SIMD kernels (AVX-512 VNNI / AVX2 / AVX on x86_64,
-  NEON / dotprod on ARM) and an INT4 model; the whole inference takes
-  ~120 MB of RAM.
+  NEON / dotprod on ARM) and an INT4 model. Memory: the app idles at ~375 MB
+  of RAM (most of it the egui/DX12 UI stack, not the model), the first
+  recording loads tinyasr (+~60 MB) — ~430 MB in regular use.
 - **Speed to spare**: dozens× realtime — speech turns into text instantly
   even on weak hardware.
 - The GPU only draws the UI (widget, bubble, menu) — it does not affect
@@ -235,7 +238,7 @@ language packs out of the box.
 
 1. Download a release ([releases](https://github.com/DozdikD/EasyVoice2Text/releases)) and unzip it, e.g. into `C:\Tools\EasyVoice2Text`.
 2. Run `EasyVoice2Text.exe`.
-3. The model (~36 MB) lives in the `models\` folder next to the exe; the app locates it at startup.
+3. The model (~39 MB) lives in the `models\` folder next to the exe and ships inside the release archive; the app locates it at startup.
 
 The first run detects the system language (rus ↔ eng) and builds the language list from the `.tzf` packs present in `models\`.
 
