@@ -579,14 +579,6 @@ pub fn do_update(a: &mut App) {
     });
 }
 
-/// Manual "check now" from the menu: the worker reports through the same
-/// channel as the launch check, so the log answers either way.
-pub fn check_update(a: &mut App) {
-    let u = crate::i18n::ui(&a.settings.lang);
-    log_line(u.update_checking);
-    crate::update::spawn_check(true);
-}
-
 pub fn start_recording() {
     // Clicking the widget while a hotkey capture is pending cancels it,
     // otherwise the LL hook would stay installed and swallow the keyboard.

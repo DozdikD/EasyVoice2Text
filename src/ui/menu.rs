@@ -666,10 +666,17 @@ fn menu_body(a: &mut App, ui: &mut egui::Ui, ctx: &Context, close: &mut bool) {
     // button is the click target). Without an update the button runs a
     // manual check instead.
     let has_upd = a.update.is_some();
-    let resp = ui.add_sized(
-        egui::vec2(ui.available_width(), 34.0),
-        egui::Button::new(u.update),
-    );
+    // Inactive (grey, no hover/click) until a newer release is known: the
+    // button only ever means "apply the update".
+    let mut btn = egui::Button::new(if has_upd {
+        egui::RichText::new(u.update).strong()
+    } else {
+        egui::RichText::new(u.update).weak()
+    });
+    if !has_upd {
+        btn = btn.sense(egui::Sense::hover());
+    }
+    let resp = ui.add_sized(egui::vec2(ui.available_width(), 34.0), btn);
     if has_upd {
         let galley = ui.painter().layout_no_wrap(
             u.update_badge.to_string(),
@@ -691,21 +698,17 @@ fn menu_body(a: &mut App, ui: &mut egui::Ui, ctx: &Context, close: &mut bool) {
         );
         ui.painter().galley(pr.min + pad, galley, Color32::WHITE);
     }
-    if resp.clicked() {
-        if has_upd {
-            crate::app::do_update(a);
-            if a.upd_status.is_some() {
-                // The update owns the screen: close the menu and hide every
-                // other window, leaving only the status bubble.
-                a.menu_open = false;
-                a.menu_at = None;
-                a.menu_base = None;
-                set_widget_visible(ctx, false);
-                set_log_visible(ctx, false);
-                set_hint_visible(ctx, false);
-            }
-        } else {
-            crate::app::check_update(a);
+    if has_upd && resp.clicked() {
+        crate::app::do_update(a);
+        if a.upd_status.is_some() {
+            // The update owns the screen: close the menu and hide every
+            // other window, leaving only the status bubble.
+            a.menu_open = false;
+            a.menu_at = None;
+            a.menu_base = None;
+            set_widget_visible(ctx, false);
+            set_log_visible(ctx, false);
+            set_hint_visible(ctx, false);
         }
     }
     if menu_button(ui, if hide { u.hide_mic } else { u.show_mic }) {
