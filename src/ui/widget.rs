@@ -609,3 +609,89 @@ pub fn draw_hint(a: &mut App, ctx: &Context) {
     // The idle widget renders no frames; keep the hint timer alive.
     ctx.request_repaint();
 }
+
+/// Update toast: a small glass bubble under the widget announcing a newer
+/// release; clicking it applies the update. Shown for 30 s after the check
+/// finds something (the green menu badge stays regardless), and yields to
+/// the welcome toast while that one is up.
+pub fn draw_update_toast(a: &mut App, ctx: &Context) {
+    let Some(tag) = a.update.clone() else {
+        return;
+    };
+    let until = match a.update_toast_until {
+        Some(t) => t,
+        None => return,
+    };
+    if until.elapsed().as_secs_f32() > 30.0 {
+        a.update_toast_until = None;
+        return;
+    }
+    if a.welcome_at.is_some() {
+        // The welcome bubble owns the moment; the toast waits it out.
+        ctx.request_repaint();
+        return;
+    }
+    let wr = widget_rect(ctx);
+    let screen = screen_rect_pt(ctx);
+    let (w, h) = (240.0, 34.0);
+    let x = if wr.max.x + 8.0 + w <= screen.max.x {
+        wr.max.x + 8.0
+    } else {
+        (wr.min.x - 8.0 - w).max(screen.min.x + 4.0)
+    };
+    // Below the widget's band: never over the mic glyph or the hint.
+    let y = (wr.max.y + 8.0).clamp(screen.min.y + 4.0, screen.max.y - h - 4.0);
+    let mut builder = egui::ViewportBuilder::default()
+        .with_title("v2t_upd")
+        .with_decorations(false)
+        .with_transparent(true)
+        .with_always_on_top()
+        .with_taskbar(false)
+        .with_inner_size(egui::vec2(w, h))
+        .with_resizable(false);
+    if !crate::win32::glass_window_exists("v2t_upd") {
+        builder = builder.with_position(Pos2::new(x, y));
+    }
+    let light = a.theme_light;
+    let u = crate::i18n::ui(&a.settings.lang);
+    let text = crate::i18n::fill(u.update_toast, &[&tag]);
+    let mut clicked = false;
+    ctx.show_viewport_immediate(
+        egui::ViewportId::from_hash_of("v2t_upd"),
+        builder,
+        |ui, _| {
+            let (fill, stroke, fg) = if light {
+                (
+                    Color32::from_rgba_unmultiplied(250, 250, 252, 235),
+                    Color32::from_rgba_unmultiplied(255, 255, 255, 200),
+                    Color32::from_rgb(30, 30, 34),
+                )
+            } else {
+                (
+                    Color32::from_rgba_unmultiplied(26, 28, 36, 235),
+                    Color32::from_rgba_unmultiplied(255, 255, 255, 26),
+                    Color32::from_rgb(235, 235, 240),
+                )
+            };
+            egui::CentralPanel::default()
+                .frame(
+                    egui::Frame::new()
+                        .fill(fill)
+                        .stroke(egui::Stroke::new(1.0, stroke))
+                        .inner_margin(egui::Margin::same(6))
+                        .corner_radius(egui::CornerRadius::ZERO),
+                )
+                .show(ui, |ui| {
+                    ui.centered_and_justified(|ui| {
+                        let r = ui.label(egui::RichText::new(&text).color(fg).size(12.0));
+                        clicked = r.clicked();
+                    });
+                });
+        },
+    );
+    if clicked {
+        crate::app::do_update(a);
+    }
+    // The idle widget renders no frames; keep the toast timer alive.
+    ctx.request_repaint();
+}

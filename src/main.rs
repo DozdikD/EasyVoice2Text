@@ -21,6 +21,7 @@ mod settings;
 mod sfx;
 mod theme;
 mod ui;
+mod update;
 mod win32;
 
 use std::sync::mpsc;
@@ -76,6 +77,8 @@ fn main() {
     let (audio_tx, audio_rx) = mpsc::channel::<Vec<f32>>();
     let (hotkey_tx, hotkey_rx) = mpsc::channel::<(GlobalHotKeyEvent, bool)>();
     let (key_tx, key_rx) = mpsc::channel::<(u32, global_hotkey::hotkey::Modifiers)>();
+    let (upd_tx, upd_rx) = mpsc::channel::<String>();
+    update::install_tx(upd_tx.clone());
 
     // Force the DX12 backend: wgpu would otherwise pick Vulkan on Windows,
     // whose resize path hangs/janks (egui #7718) and whose presentation
@@ -109,7 +112,16 @@ fn main() {
             });
 
             let va = VoiceApp {
-                app: App::new(models, settings, host, audio_tx, audio_rx, hotkey_rx, key_rx),
+                app: App::new(
+                    models,
+                    settings,
+                    host,
+                    audio_tx,
+                    audio_rx,
+                    hotkey_rx,
+                    key_rx,
+                    upd_rx,
+                ),
             };
             install_fonts(&cc.egui_ctx);
             let mut boxed = Box::new(va);
@@ -141,6 +153,18 @@ fn main() {
             win32::start_hook_thread(win32::AppPtr(&mut boxed.app), key_tx, cc.egui_ctx.clone());
             audio::open_mic();
             app::log_line(&i18n::fill(u.ready, &[&rec_hk]));
+            // Update check ~2 s after launch: a slow network never delays
+            // the window; a newer release lands as a toast + menu badge.
+            {
+                let ctx = cc.egui_ctx.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_secs(2));
+                    crate::update::spawn_check(false);
+                    // The check worker reports through the channel; nudge
+                    // the UI so the toast appears without waiting a frame.
+                    ctx.request_repaint();
+                });
+            }
             Ok(boxed)
         }),
     )

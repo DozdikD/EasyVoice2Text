@@ -660,6 +660,45 @@ fn menu_body(a: &mut App, ui: &mut egui::Ui, ctx: &Context, close: &mut bool) {
             &[&if a.settings.autostart { u.on } else { u.off }],
         ));
     }
+    // --- Update (GitHub releases) ---
+    // The green badge appears when the launch check (or a manual one) found
+    // a newer release; clicking either the button or the badge applies it.
+    // With no update known the button runs a manual check instead.
+    let has_upd = a.update.is_some();
+    let avail = ui.available_width();
+    let badge_w = if has_upd { 108.0 } else { 0.0 };
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        let btn_w = (avail - badge_w - 8.0).max(60.0);
+        let clicked = ui
+            .add_sized(egui::vec2(btn_w, 34.0), egui::Button::new(u.update))
+            .clicked();
+        let clicked = if has_upd {
+            let pill = egui::Frame::new()
+                .fill(Color32::from_rgb(35, 134, 54))
+                .corner_radius(egui::CornerRadius::same(10))
+                .inner_margin(egui::Margin::symmetric(10, 5))
+                .show(ui, |ui| {
+                    ui.label(
+                        egui::RichText::new(u.update_badge)
+                            .size(12.0)
+                            .color(Color32::WHITE),
+                    )
+                })
+                .response
+                .clicked();
+            clicked || pill
+        } else {
+            clicked
+        };
+        if clicked {
+            if has_upd {
+                crate::app::do_update(a);
+            } else {
+                crate::app::check_update(a);
+            }
+        }
+    });
     if menu_button(ui, if hide { u.hide_mic } else { u.show_mic }) {
         *close = true;
         a.settings.overlay_visible = !hide;

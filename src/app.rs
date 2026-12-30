@@ -114,6 +114,9 @@ pub struct App {
     /// Capture keys forwarded from the hook thread (vk code + modifiers
     /// read on the hook thread at the moment of the event).
     pub key_rx: mpsc::Receiver<(u32, Modifiers)>,
+    /// Update-check results from the worker thread: a newer release tag,
+    /// or an empty string meaning "up to date" (manual checks only).
+    update_rx: mpsc::Receiver<String>,
     // Recording pipeline. The session borrows `models` inside this same App;
     // sound because App is boxed once and only ever accessed via the raw
     // pointer (never moved afterwards), and `app()` hands out &'static mut.
@@ -189,6 +192,11 @@ pub struct App {
     /// Typewriter progress of the welcome text (0..1); runs after the
     /// entrance settles and types the greeting out char by char.
     pub welcome_tp: f32,
+    /// Newer release tag found by the update check: drives the green menu
+    /// badge and the update toast. None while fresh or not checked yet.
+    pub update: Option<String>,
+    /// Auto-hide deadline of the update toast (the menu badge stays).
+    pub update_toast_until: Option<Instant>,
     /// System user name for the welcome message.
     pub user_name: String,
     pub pulse: u32,
@@ -293,6 +301,7 @@ impl App {
         audio_rx: mpsc::Receiver<Vec<f32>>,
         hotkey_rx: mpsc::Receiver<(GlobalHotKeyEvent, bool)>,
         key_rx: mpsc::Receiver<(u32, Modifiers)>,
+        update_rx: mpsc::Receiver<String>,
     ) -> App {
         // The debug console never reopens on its own at startup: only the
         // widget shows until the user opens it (menu button / Ctrl+Shift+D),
@@ -337,6 +346,7 @@ impl App {
             ptt_rec: false,
             toggle_hold: false,
             key_rx,
+            update_rx,
             session: None,
             buf: Vec::new(),
             acc: Vec::new(),
@@ -386,6 +396,8 @@ impl App {
             welcome_anim_t: None,
             welcome_tp: 0.0,
             user_name: std::env::var("USERNAME").unwrap_or_default(),
+            update: None,
+            update_toast_until: None,
             pulse: 0,
             drag_moved: false,
             drag_prev: None,
@@ -532,6 +544,31 @@ pub fn toggle_recording() {
     } else {
         start_recording();
     }
+}
+
+/// Apply the found update: download, swap the exe, relaunch into it. The
+/// transfer runs on a worker thread (the UI keeps rendering); success exits
+/// this process once the new build is spawned, an error is logged.
+pub fn do_update(a: &mut App) {
+    let Some(tag) = a.update.clone() else {
+        return;
+    };
+    let u = crate::i18n::ui(&a.settings.lang);
+    log_line(&crate::i18n::fill(u.update_start, &[&tag]));
+    std::thread::spawn(move || {
+        match crate::update::apply(&tag) {
+            Ok(()) => std::process::exit(0),
+            Err(e) => log_line(&crate::i18n::fill(u.update_err, &[&e])),
+        }
+    });
+}
+
+/// Manual "check now" from the menu: the worker reports through the same
+/// channel as the launch check, so the log answers either way.
+pub fn check_update(a: &mut App) {
+    let u = crate::i18n::ui(&a.settings.lang);
+    log_line(u.update_checking);
+    crate::update::spawn_check(true);
 }
 
 pub fn start_recording() {
@@ -868,6 +905,21 @@ impl eframe::App for VoiceApp {
             }
         }
 
+        // Update check result (worker thread): a newer tag arms the toast
+        // and the green menu badge; an empty tag answers a manual check.
+        while let Ok(tag) = self.app.update_rx.try_recv() {
+            let u = crate::i18n::ui(&self.app.settings.lang);
+            if tag.is_empty() {
+                log_line(u.update_uptodate);
+            } else {
+                log_line(&crate::i18n::fill(u.update_log, &[&tag]));
+                self.app.update = Some(tag);
+                self.app.update_toast_until =
+                    Some(Instant::now() + Duration::from_secs(30));
+            }
+            ctx.request_repaint();
+        }
+
         // Global hotkeys (forwarded from the watcher thread, each paired
         // with the PTT snapshot taken at event time).
         while let Ok((ev, ptt)) = self.app.hotkey_rx.try_recv() {
@@ -1197,6 +1249,7 @@ impl eframe::App for VoiceApp {
             ui::bubble::draw_bubble(&mut self.app, &ctx);
         }
         ui::widget::draw_hint(&mut self.app, &ctx);
+        ui::widget::draw_update_toast(&mut self.app, &ctx);
         let d = t_ui.elapsed();
         if d.as_millis() > 50 {
             eprintln!("slow ui frame: {:?} (log lines {})", d, self.app.log_hist.len());
