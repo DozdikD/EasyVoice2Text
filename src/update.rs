@@ -213,7 +213,8 @@ fn zip_asset(body: &str) -> Option<(String, usize)> {
     let mut off = 0;
     while let Some(i) = rest.find("\"browser_download_url\"") {
         if let Some(u) = json_str(&rest[i..], "\"browser_download_url\":")
-            && u.ends_with(".zip")
+            // Case-insensitive: a release uploaded as `App.ZIP` must match too.
+            && u.to_ascii_lowercase().ends_with(".zip")
         {
             // The asset's "size" field sits BEFORE its download url in the
             // GitHub JSON, so search backwards from the url position.
@@ -423,15 +424,21 @@ pub fn apply(_tag: &str, lang: &str) -> Result<(), String> {
     // per-process update dir, removed at the next apply().
     let esc = |p: &std::path::Path| p.display().to_string().replace('%', "%%");
     let bat = dir.join("relaunch.bat");
-    std::fs::write(
-        &bat,
-        format!(
-            "@ping -n 3 127.0.0.1 >NUL & start \"\" \"{}\" & del /q \"{}\" 2>NUL\r\n",
-            esc(&exe),
-            esc(&old)
-        ),
-    )
-    .map_err(|e| e.to_string())?;
+    let body = format!(
+        "@ping -n 3 127.0.0.1 >NUL & start \"\" \"{}\" & del /q \"{}\" 2>NUL\r\n",
+        esc(&exe),
+        esc(&old)
+    );
+    // cmd.exe reads a batch file with the OEM code page unless it opens with
+    // a UTF-16LE BOM: a non-ASCII path (Cyrillic user name) would arrive as
+    // mojibake and `start` would silently fail. Encode with the BOM so the
+    // path survives.
+    let mut bytes: Vec<u8> = vec![0xFF, 0xFE];
+    for u in body.encode_utf16() {
+        bytes.extend_from_slice(&u.to_le_bytes());
+    }
+    std::fs::write(&bat, bytes)
+        .map_err(|e| e.to_string())?;
     // raw_arg: cmd parses the bat path itself; Rust's usual quoting would
     // escape the inner quotes as \" and cmd would choke on them.
     let mut c = cmd("cmd");

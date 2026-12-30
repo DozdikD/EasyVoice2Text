@@ -778,18 +778,33 @@ pub fn start_hook_thread(app_ptr: AppPtr, tx: mpsc::Sender<(u32, Modifiers)>, ct
                 if h != 0 {
                     let icon = mic_icon();
                     if icon != 0 {
+                        let u = crate::i18n::ui(&crate::app::app().settings.lang);
+                        let mut tip = [0u16; 128];
+                        let t: Vec<u16> =
+                            u.tray_tip.encode_utf16().chain(Some(0)).collect();
+                        for (i, c) in t.iter().take(127).enumerate() {
+                            tip[i] = *c;
+                        }
                         let mut nid: NOTIFYICONDATAW = unsafe { std::mem::zeroed() };
                         nid.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
                         nid.hWnd = h as HWND;
                         nid.uID = 1;
-                        nid.uFlags = NIF_ICON;
+                        // Full flags, not a bare NIM_MODIFY: the first NIM_ADD
+                        // may have been REJECTED outright (explorer not ready),
+                        // in which case there is no icon to modify — ADD with
+                        // the same (hwnd, uID) lands it (or refreshes it).
+                        nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+                        nid.uCallbackMessage = WM_TRAY;
                         nid.hIcon = icon as _;
-                        let ok = unsafe { Shell_NotifyIconW(NIM_MODIFY, &nid) };
+                        nid.szTip = tip;
+                        let ok = unsafe { Shell_NotifyIconW(NIM_ADD, &nid) };
                         if ok != 0 {
                             TRAY_ICON_OK.store(true, std::sync::atomic::Ordering::Relaxed);
-                        } else {
-                            unsafe { DestroyIcon(icon as _) };
                         }
+                        // A rejected swap keeps the retry alive: the icon is
+                        // the SHARED cached handle (MIC_ICON), still referenced
+                        // by the taskbar icon and by the next retry — never
+                        // destroy it here (the process exit reclaims it).
                     }
                 }
             }
@@ -1169,22 +1184,25 @@ unsafe fn create_tray() {
     nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
     nid.uCallbackMessage = WM_TRAY;
     let icon = mic_icon();
-    // A failed icon (transient DIB/DC error) must not leave the tray blank
-    // for the whole session: the pump loop retries and hot-swaps it in.
-    TRAY_ICON_OK.store(icon != 0, std::sync::atomic::Ordering::Relaxed);
     nid.hIcon = icon as _;
     nid.szTip = tip;
-    *TRAY_HWND.lock().unwrap() = hwnd as usize;
-    crate::app::log_line(&crate::i18n::fill(
-        u.tray_added,
-        &[&(unsafe { Shell_NotifyIconW(NIM_ADD, &nid) } != 0)],
-    ));
+    *TRAY_HWND.lock().unwrap_or_else(|e| e.into_inner()) = hwnd as usize;
+    let added = unsafe { Shell_NotifyIconW(NIM_ADD, &nid) } != 0;
+    // Latch only when the icon actually landed: a REJECTED NIM_ADD (explorer
+    // not ready yet) leaves the pump loop retrying a FULL NIM_ADD — a bare
+    // NIM_MODIFY would find no icon to modify and waste all six tries. A
+    // failed icon (transient DIB/DC error) gets the same retry.
+    TRAY_ICON_OK.store(
+        icon != 0 && added,
+        std::sync::atomic::Ordering::Relaxed,
+    );
+    crate::app::log_line(&crate::i18n::fill(u.tray_added, &[&added]));
 }
 
 /// Re-apply the tray tooltip after an interface-language switch: the tip
 /// lives in the tray icon data (outside egui), so nothing repaints it.
 pub fn refresh_tray_tip() {
-    let h = *TRAY_HWND.lock().unwrap();
+    let h = *TRAY_HWND.lock().unwrap_or_else(|e| e.into_inner());
     if h == 0 {
         return;
     }
@@ -1213,15 +1231,16 @@ static TRAY_HWND: Mutex<usize> = Mutex::new(0);
 /// is false — a failed icon would otherwise stay blank all session.
 static TRAY_ICON_OK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// Attempts left in the tray-icon retry above: each failure doubles the
-/// backoff (40 → 80 → … → 640 pump ticks ≈ 0.2–3.2 s, six tries ≈ 12 s
-/// total), so a permanent failure (headless session, exhausted desktop
-/// heap) stops retrying instead of spamming the icon-error log forever.
+/// backoff (40 → 80 → … → 640 pump ticks ≈ 0.2–3.2 s apart, six tries
+/// over ≈6.4 s), so a permanent failure (headless session, exhausted
+/// desktop heap) stops retrying instead of spamming the icon-error log
+/// forever.
 static TRAY_ICON_TRIES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 /// Remove the tray icon on app exit so no ghost icon lingers in the
 /// notification area until hover.
 pub fn remove_tray() {
-    let h = *TRAY_HWND.lock().unwrap();
+    let h = *TRAY_HWND.lock().unwrap_or_else(|e| e.into_inner());
     if h != 0 {
         let mut nid: NOTIFYICONDATAW = unsafe { std::mem::zeroed() };
         nid.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
@@ -1230,11 +1249,8 @@ pub fn remove_tray() {
         nid.uFlags = NIF_MESSAGE;
         unsafe { Shell_NotifyIconW(NIM_DELETE, &nid) };
     }
-    // Release the shared icon handle AFTER the delete: the tray stops
-    // referencing it once NIM_DELETE lands (destroying it first could
-    // blank the icon for a few frames). Also covers the tray-never-created
-    // path, which would otherwise leak the HICON.
-    if let Some(ic) = MIC_ICON.lock().unwrap().take() {
-        unsafe { DestroyIcon(ic as _) };
-    }
+    // The shared HICON (MIC_ICON) is NOT destroyed here: the widget window
+    // still references it through WM_SETICON until it closes a few frames
+    // later, and destroying it now would garble the taskbar icon in the
+    // meantime. The process is exiting anyway — the OS reclaims the handle.
 }

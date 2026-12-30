@@ -153,6 +153,16 @@ pub fn draw_widget(a: &mut App, ctx: &Context, ui: &mut egui::Ui) {
     if grab {
         if let Some(base) = a.spawn_base {
             ctx.send_viewport_cmd(ViewportCommand::OuterPosition(base));
+            // The snap to the resting spot would read as window travel and
+            // swallow the grab's release-click (and slide the window out
+            // from under the pointer): hand the gesture the resting spot as
+            // its origin and start it clean — exactly like the arm block in
+            // the interaction section — so the snap delta is zero and a
+            // real drag afterwards is still detected from here.
+            a.drag_prev = Some(base);
+            a.drag_start = Some(base);
+            a.drag_moved = false;
+            a.menu_absorb = false;
         }
         a.spawn_at = None;
         a.spawn_base = None;
@@ -512,6 +522,10 @@ pub fn draw_widget(a: &mut App, ctx: &Context, ui: &mut egui::Ui) {
                 // against this origin instead.
                 if a.drag_prev.is_none() {
                     a.drag_start = Some(r.min);
+                    // A gesture that begins while the collapse slide runs
+                    // travels with the ANIMATION, not the user: remember it
+                    // so the release does not persist the mid-slide spot.
+                    a.drag_collapse = a.collapse_at.is_some();
                 }
                 // Any real movement marks the release as a drag.
                 if let Some(prev) = a.drag_prev
@@ -538,14 +552,22 @@ pub fn draw_widget(a: &mut App, ctx: &Context, ui: &mut egui::Ui) {
         {
             a.drag_moved = true;
         }
-        if a.drag_moved {
+        if a.drag_moved && !a.drag_collapse {
             a.drag_persist = true;
         }
     }
     if a.drag_prev.is_some() && !response.is_pointer_button_down_on() {
         a.drag_prev = None;
         a.drag_start = None;
+        a.drag_collapse = false;
     }
+    // The release-click must be judged BEFORE the drag flags reset: egui's
+    // dragged() only fires on egui-side pointer motion, which an OS StartDrag
+    // swallows, so a slow OS drag reaches the release frame with every flag
+    // still false — the total-travel check above is the only signal that this
+    // was a drag, and the click/toggle suppression must see it in time.
+    let clicked = response.clicked();
+    let secondary = response.secondary_clicked();
     if response.dragged() {
         a.drag_moved = true;
     }
@@ -553,12 +575,12 @@ pub fn draw_widget(a: &mut App, ctx: &Context, ui: &mut egui::Ui) {
         // Persist wherever the user dropped the widget.
         persist_widget_pos(ctx, a);
     }
-    if response.clicked() && !a.drag_moved && !std::mem::take(&mut a.menu_absorb) {
+    if clicked && !a.drag_moved && !std::mem::take(&mut a.menu_absorb) {
         toggle_recording();
     }
     // Like the left click: a drag that moved the window must not count as
     // a menu toggle.
-    if response.secondary_clicked() && !a.drag_moved {
+    if secondary && !a.drag_moved {
         a.menu_open = !a.menu_open;
         if a.menu_open {
             // Re-scan models/ so a pack dropped while the app runs shows up.
@@ -571,7 +593,7 @@ pub fn draw_widget(a: &mut App, ctx: &Context, ui: &mut egui::Ui) {
         ctx.request_repaint();
     }
     // A widget gesture dismisses the hint for this run.
-    if !a.hint_done && (response.clicked() || response.secondary_clicked()) {
+    if !a.hint_done && (clicked || secondary) {
         a.hint_done = true;
         crate::ui::shared::set_hint_visible(ctx, false);
     }
@@ -703,10 +725,10 @@ pub fn draw_update_toast(a: &mut App, ctx: &Context) {
     if a.welcome_at.is_some() {
         // The welcome bubble owns the moment; the toast waits it out and
         // keeps its deadline fresh, or a long welcome would spend the whole
-        // 20 s before the toast is ever shown.
-        a.update_toast_until = Some(
-            std::time::Instant::now() + std::time::Duration::from_secs(20),
-        );
+        // 20 s before the toast is ever shown. Armed at NOW (not now+20 s):
+        // the expiry check measures 20 s of `until.elapsed()`, so a future
+        // deadline would stretch the lifetime to 40 s.
+        a.update_toast_until = Some(std::time::Instant::now());
         a.update_toast_shown = false;
         hide();
         ctx.request_repaint();

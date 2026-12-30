@@ -236,6 +236,11 @@ pub struct App {
     /// the threshold), so the release compares the TOTAL travel against
     /// this origin instead. None while no button is held.
     pub drag_start: Option<egui::Pos2>,
+    /// The gesture began while the collapse slide was running: its window
+    /// travel belongs to the animation, not to the user — the release must
+    /// not persist the mid-slide spot (which would sink the resting spot
+    /// by up to 30 pt for the next spawn/collapse cycle).
+    pub drag_collapse: bool,
     /// Set when a widget press dismissed the open settings menu: the
     /// matching release-click only closes the menu and must not also
     /// toggle a recording. Cleared at the start of every fresh gesture.
@@ -476,6 +481,7 @@ impl App {
             drag_persist: false,
             drag_prev: None,
             drag_start: None,
+            drag_collapse: false,
             menu_absorb: false,
             menu_open: false,
             menu_at: None,
@@ -746,6 +752,17 @@ static PASTE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// before the text lands (a regression the sync version never had).
 static PASTE_PENDING: AtomicUsize = AtomicUsize::new(0);
 
+/// Exit-gate guard: decrements PASTE_PENDING on drop, so a paste worker
+/// that panics mid-body still releases the quit path — a stuck counter
+/// would hang the exit forever (the gate has no timeout). Declared first
+/// inside the worker so it drops last, after the lock guard.
+struct PastePending;
+impl Drop for PastePending {
+    fn drop(&mut self) {
+        PASTE_PENDING.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
 /// Freeze the session, collect the final text, log it, copy to clipboard,
 /// then focus the paste target (the last external window the tracker saw —
 /// it follows Alt+Tab during the recording) and send Ctrl+V so the text
@@ -766,12 +783,6 @@ pub fn finish_recording() {
     if a.settings.sounds && let Some(s) = a.sfx.as_ref() {
         s.stop();
     }
-    // Known limitation: chunks that arrive while the blocking finish()
-    // decodes (~100-300 ms of speech tail) land in the channel after this
-    // drain and are dropped — the session cannot take them anymore.
-    while let Ok(chunk) = a.audio_rx.try_recv() {
-        a.buf.extend_from_slice(&chunk);
-    }
     // Defensive: every caller guards on mode == Recording (which always has
     // a session), so a missing session means a double finish — just settle.
     let Some(mut s) = a.session.take() else {
@@ -779,6 +790,12 @@ pub fn finish_recording() {
         a.level = 0.0;
         return;
     };
+    // Known limitation: chunks that arrive while the blocking finish()
+    // decodes (~100-300 ms of speech tail) land in the channel after this
+    // drain and are dropped — the session cannot take them anymore.
+    while let Ok(chunk) = a.audio_rx.try_recv() {
+        a.buf.extend_from_slice(&chunk);
+    }
     if !a.buf.is_empty() {
         // The final push can freeze words too (Commit/Replace), exactly
         // like the live loop's pushes: fold them into `acc` before the
@@ -832,6 +849,9 @@ pub fn finish_recording() {
     let lang = a.settings.lang.clone();
     PASTE_PENDING.fetch_add(1, Ordering::Relaxed);
     std::thread::spawn(move || {
+        // Exit-gate guard: drops (and decrements PASTE_PENDING) even if the
+        // body below panics — declared first so it outlives the lock guard.
+        let _pending = PastePending;
         let _guard = PASTE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let u = crate::i18n::ui(&lang);
         match Clipboard::new() {
@@ -874,9 +894,8 @@ pub fn finish_recording() {
             }
             Err(e) => log_line(&crate::i18n::fill(u.clip_unavailable, &[&e])),
         }
-        // Release the exit gate (see PASTE_PENDING): the quit path waits
-        // for this to reach zero before closing the viewport.
-        PASTE_PENDING.fetch_sub(1, Ordering::Relaxed);
+        // PASTE_PENDING is released by the `_pending` guard on drop (and on
+        // a panic unwinding through here) — see its definition above.
     });
 }
 
@@ -1102,8 +1121,11 @@ impl eframe::App for VoiceApp {
             log_line(&crate::i18n::fill(u.update_log, &[&tag]));
             if self.app.update.as_deref() != Some(tag.as_str()) {
                 self.app.update = Some(tag);
-                self.app.update_toast_until =
-                    Some(Instant::now() + Duration::from_secs(20));
+                // Arm at NOW: the toast's expiry check measures 20 s of
+                // `until.elapsed()`, so a future deadline would double the
+                // lifetime to 40 s (the re-arm path in draw_update_toast
+                // arms at now for the same reason).
+                self.app.update_toast_until = Some(Instant::now());
                 self.app.update_toast_shown = false;
                 ctx.request_repaint();
             }
