@@ -122,7 +122,7 @@ cargo clippy --release -- -D warnings
 
 | Что | Где |
 |---|---|
-| Настройки (язык, хоткей, тема, PTT, автоостоп и пауза, звук, микрофон, подсказка, автозапуск, позиция виджета) | `%APPDATA%\EasyVoice2Text\settings.ini` |
+| Настройки (язык, хоткей, тема, PTT, автоостоп и пауза, звук, микрофон, чувствительность, активация голосом, длина записи, подсказка, автозапуск, позиция виджета) | `%APPDATA%\EasyVoice2Text\settings.ini` |
 | Логи | Только в памяти: отладочная консоль (Ctrl+Shift+D), до 4000 строк; на диск ничего не пишется |
 | Модель + языковые паки | `models\` рядом с exe |
 
@@ -273,7 +273,7 @@ cargo clippy --release -- -D warnings
 
 | What | Where |
 |---|---|
-| Settings (language, hotkey, theme, PTT, autostop and pause, sound, microphone, hint, autostart, widget position) | `%APPDATA%\EasyVoice2Text\settings.ini` |
+| Settings (language, hotkey, theme, PTT, autostop and pause, sound, microphone, sensitivity, voice activation, recording length, hint, autostart, widget position) | `%APPDATA%\EasyVoice2Text\settings.ini` |
 | Logs | Memory only: the debug console (Ctrl+Shift+D), up to 4000 lines; nothing is written to disk |
 | Model + language packs | `models\` next to the exe |
 
