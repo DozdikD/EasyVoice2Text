@@ -121,32 +121,46 @@ pub fn spawn_check(manual: bool) {
     });
 }
 
+/// The release's zip asset: the first download link ending in .zip, plus
+/// its size (the "size" field right after the url) for the progress bar.
+fn zip_asset(body: &str) -> Option<(String, usize)> {
+    let mut rest = body;
+    let mut off = 0;
+    while let Some(i) = rest.find("\"browser_download_url\"") {
+        if let Some(u) = json_str(&rest[i..], "\"browser_download_url\":")
+            && u.ends_with(".zip")
+        {
+            let size = json_num(&body[off + i..], "\"size\":").unwrap_or(0);
+            return Some((u, size));
+        }
+        off += i + 21;
+        rest = &rest[i + 21..];
+    }
+    None
+}
+
 /// Download the release zip, unpack it, swap the exe in place (the old one
 /// is kept as *.old as a rollback copy) and refresh models. Relaunches the
 /// new build through a delayed cmd start, so the single-instance mutex is
 /// free by the time the child checks it. Blocks for the whole transfer —
 /// the caller runs it on a worker thread.
 pub fn apply(_tag: &str) -> Result<(), String> {
-    let body = curl(&["-sL", "--max-time", "15", API]).ok_or("github api")?;
-    // The release's zip asset: the first download link ending in .zip,
-    // plus its size (the "size" field right after the url) for progress.
-    let (url, url_at) = {
-        let mut rest = body.as_str();
-        let mut off = 0;
+    // The asset list can briefly empty out while a release is being
+    // re-uploaded; retry a few times before giving up.
+    let (url, size) = {
         let mut found = None;
-        while let Some(i) = rest.find("\"browser_download_url\"") {
-            if let Some(u) = json_str(&rest[i..], "\"browser_download_url\":")
-                && u.ends_with(".zip")
-            {
-                found = Some((u, off + i));
+        for attempt in 0..4 {
+            let body = curl(&["-sL", "--max-time", "15", API]).ok_or("github api")?;
+            if let Some(a) = zip_asset(&body) {
+                found = Some(a);
                 break;
             }
-            off += i + 21;
-            rest = &rest[i + 21..];
+            if attempt < 3 {
+                std::thread::sleep(std::time::Duration::from_secs(2));
+            }
         }
         found.ok_or("no zip asset")?
     };
-    let size = json_num(&body[url_at..], "\"size\":").unwrap_or(0);
     let dir = std::env::temp_dir().join("EasyVoice2Text-update");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
