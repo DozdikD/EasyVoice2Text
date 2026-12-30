@@ -59,6 +59,7 @@ pub struct Ui {
     pub upd_restart: &'static str,
     pub upd_dismiss: &'static str,
     pub upd_check_err: &'static str,
+    pub upd_uptodate: &'static str,
     pub upd_models_miss: &'static str,
     // --- windows / widget / bubble ---
     pub debug_win: &'static str,
@@ -151,6 +152,7 @@ pub const RU: Ui = Ui {
     upd_restart: "Перезапуск…",
     upd_dismiss: "Нажми, чтобы закрыть",
     upd_check_err: "Проверка обновлений не удалась",
+    upd_uptodate: "Обновлений нет",
     upd_models_miss: "Модели: {} файл(ов) не скопировано",
     debug_win: "Отладка",
     press_key: "нажмите…",
@@ -240,6 +242,7 @@ pub const EN: Ui = Ui {
     upd_restart: "Restarting…",
     upd_dismiss: "Click to dismiss",
     upd_check_err: "Update check failed",
+    upd_uptodate: "Up to date",
     upd_models_miss: "models: {} file(s) not copied",
     debug_win: "Debug",
     press_key: "press…",

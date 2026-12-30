@@ -130,7 +130,13 @@ pub fn spawn_check(lang: String) {
                     let _ = tx.send(tag);
                 }
             }
-            Check::UpToDate => {}
+            Check::UpToDate => {
+                // The up-to-date case gets its own log line so the check
+                // result is always visible in the console (like the newer
+                // tag via update_log and the failure via upd_check_err).
+                let u = crate::i18n::ui(&lang);
+                crate::app::log_line(u.upd_uptodate);
+            }
             Check::Failed => {
                 // A network hiccup at launch must not look like «no
                 // updates»: say so in the log instead of staying silent.
