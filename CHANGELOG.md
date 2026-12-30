@@ -2,6 +2,20 @@
 
 All notable changes to this project, tagged in git (`vX.Y.Z`).
 
+## [1.5.1] - 2026-12-30
+
+- **Minor bug fixes** (second audit pass):
+  - the update toast now hides itself with a viewport command on every
+    yield path (status window, welcome bubble, 20 s deadline) instead of
+    freezing its last frame on screen;
+  - dead code removed: the "manual check" branch of the update drain and
+    its i18n key (the check only runs at launch since 1.5.0);
+  - the update worker channels are poison-tolerant — a UI-thread panic no
+    longer breaks the update threads;
+  - tray right-click clears the pending tray action; the repaint gate
+    accounts for the collapse timer and preview expiry; stale comments
+    in `update.rs`/`menu.rs` rewritten.
+
 ## [1.5.0] - 2026-12-30
 
 - **Auto-update**: ~2 s after launch a worker thread asks the GitHub
