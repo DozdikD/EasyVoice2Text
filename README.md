@@ -82,7 +82,7 @@
 - **Чувствительность микрофона** — ползунок 0-100% (по умолчанию 50%): двигает сразу оба фильтра «это голос» — порог сырого уровня и вероятность VAD. Влево — шумные комнаты (строже), вправо — тихие микрофоны (мягче).
 - **Активация голосом** — запись начинается сама, как только слышно устойчивую речь: без хоткея и удержания. Старт по 100 мс голоса выше порога (паузы до 120 мс не сбрасывают), pre-roll 0.7 с прикрывает начало фразы, кулдаун 1 с не даёт хвосту перезапустить запись. Два стука по столу подряд тоже стартуют запись (tap-to-start — фича). Ползунок чувствительности двигает и порог активации. Пока режим включён, хоткей и PTT молчат; клик по виджету остаётся ручным резервом.
 - **Длина записи** — кап 1 / 3 / 5 / 10 мин или ∞ (по умолчанию 3 мин). Строка видна только в сценарии «говори бесконечно»: активация голосом вкл + автоостоп выкл. С включённым автоостопом действует безопасный кап 90 с — бесконечный поток звука запись не затянет.
-- **Обновления** — через пару секунд после запуска приложение спрашивает GitHub: вышло новее — у виджета информационный тост «Новая версия vX.Y.Z» (20 с, исчезает сам) и зелёный бейдж на кнопке «Обновить» (секция «Окно»). Клик по кнопке прячет все окна и оставляет окно статуса: скачивание с прогресс-баром и строкой «X / Y МБ · Z МБ/с · осталось ~N с» → распаковка → подмена exe → обновление моделей → перезапуск в новый билд; старый exe (`*.old`) удаляется после успеха. Нет обновления → кнопка серая и неактивная: «Обновлений нет».
+- **Обновления** — через пару секунд после запуска приложение спрашивает GitHub: вышло новее — у виджета информационный тост «Новая версия vX.Y.Z» (20 с, исчезает сам) и зелёный бейдж на кнопке «Обновить» (секция «Окно»). Клик по кнопке прячет все окна и оставляет окно статуса: скачивание с прогресс-баром и строкой «X / Y МБ · Z МБ/с · осталось ~N с» → распаковка → подмена exe → обновление моделей → перезапуск в новый билд; старый exe (`*.old`) удаляется после успеха. Нет обновления → кнопка серая и неактивная: «Обновлений нет». Итог проверки дублируется в консоль отладки: «Обновление: vX» или «Обновлений нет».
 - **Автозапуск с Windows** — тумблер пишет путь к exe в автозагрузку (HKCU `Run`; перенёс сборку — просто переключи, запись обновится).
 - **Свернуть в трей** — виджет исчезает, иконка остаётся в трее.
 - **Подсказка жестов** — тултип с жестами при запуске (висит 5 с или пока не кликнешь).
@@ -135,6 +135,8 @@ cargo clippy --release -- -D warnings
 - Экран множественный: меню и пузырь клампятся в виртуальный экран (учитываются отрицательные координаты левого/верхнего монитора).
 - Пакеты языков кэшируются; скан `models\` повторяется при каждом открытии меню — pack, уроненный на лету, появится сразу.
 - Иконки: трей и окно виджета — один общий DIB через `CreateIconIndirect` (32 px, создаётся один раз за жизнь); иконка exe — отдельный ресурс `.ico` (16–256 px).
+- `EV2T_LOG=1` при запуске включает stderr-логгер: жизненный цикл окон eframe/egui (создание/уничтожение viewports) виден в перенаправленном stderr — удобно для отладки окон.
+- Автостоп пишет в консоль фактическую паузу и событие, которым дедлайн продлён в последний раз (`autostop: X.X s since last voice, armed by 'level|words|eou'`).
 - Полная история изменений по версиям — в [CHANGELOG.md](CHANGELOG.md).
 
 ## 📄 Лицензия
@@ -229,7 +231,7 @@ language packs out of the box.
 - **Mic sensitivity** — a 0-100% slider (default 50%) that moves both "counts as voice" gates at once: the raw level threshold and the VAD probability. Left = noisy rooms (stricter), right = quiet mics (more lenient).
 - **Voice activation** — a recording starts by itself as soon as sustained speech is heard: no hotkey, no holding. The trigger fires on 100 ms of above-gate voice (pauses up to 120 ms do not reset it), a 0.7 s pre-roll keeps the first word, and a 1 s cooldown stops the phrase's own tail from re-triggering it. Two desk taps in a row start a recording too (tap-to-start is a feature). The mic sensitivity slider moves the trigger gate too. While the mode is on, the hotkey and PTT are muted; the widget click remains the manual reserve.
 - **Recording length** — a 1 / 3 / 5 / 10 min or unlimited (∞) cap (default 3 min). The row appears only for the talk-forever scenario: voice activation on with autostop off. With autostop on a fixed 90 s safety cap applies — a never-ending stream of sound cannot stretch a recording forever.
-- **Updates** — a couple of seconds after launch the app asks GitHub: a newer release shows an informational «New version vX.Y.Z» toast under the widget (20 s, fades away by itself) and a green «new version» badge on the **Update** button (Window section). Clicking the button hides every window and leaves the status window: download with a progress bar and a «X / Y MB · Z MB/s · ~N s left» line → unpacking → exe swap → models refresh → relaunch into the new build; the old exe (`*.old`) is removed after success. No update → the button is grey and unclickable: «No updates».
+- **Updates** — a couple of seconds after launch the app asks GitHub: a newer release shows an informational «New version vX.Y.Z» toast under the widget (20 s, fades away by itself) and a green «new version» badge on the **Update** button (Window section). Clicking the button hides every window and leaves the status window: download with a progress bar and a «X / Y MB · Z MB/s · ~N s left» line → unpacking → exe swap → models refresh → relaunch into the new build; the old exe (`*.old`) is removed after success. No update → the button is grey and unclickable: «No updates». The check result is also logged to the debug console: «Update: vX» or «Up to date».
 - **Start with Windows** — the toggle writes the exe path to autostart (HKCU `Run`; moved the build — just flip the toggle, the entry updates).
 - **Collapse to tray** — the widget disappears, the icon stays in the tray.
 - **Gestures hint** — a tooltip with gestures at launch (shows for 5 s or until you click).
@@ -282,6 +284,8 @@ cargo clippy --release -- -D warnings
 - Multi-monitor: the menu and bubble are clamped to the virtual screen (negative coordinates of a left/top monitor are taken into account).
 - Language packs are cached; the `models\` scan repeats on every menu open — a pack dropped in on the fly shows up immediately.
 - Icons: the tray and the widget window share one DIB via `CreateIconIndirect` (32 px, created once per lifetime); the exe icon is a separate `.ico` resource (16–256 px).
+- `EV2T_LOG=1` at launch installs a stderr logger: the eframe/egui window lifecycle (viewport creation/destruction) becomes visible on a redirected stderr — handy for window debugging.
+- The autostop logs its actual pause and the event that last extended the deadline (`autostop: X.X s since last voice, armed by 'level|words|eou'`).
 - Full per-version change history lives in [CHANGELOG.md](CHANGELOG.md).
 
 ## 📄 License
