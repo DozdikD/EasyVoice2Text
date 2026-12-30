@@ -92,8 +92,8 @@ impl Default for Settings {
             overlay_y: None,
             overlay_visible: true,
             log_visible: false,
-            // Dark by default (the tuned look), not "follow the OS theme".
-            theme: Some(false),
+            // Follow the Windows theme (the menu's "Auto" segment).
+            theme: None,
             hint_enabled: true,
             autostart: false,
             voice_mode: false,
