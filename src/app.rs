@@ -44,7 +44,9 @@ const PREVIEW_MS: u64 = 1500;
 /// accumulated part, so a short hold only costs responsiveness, never audio.
 const VOICE_HOLD_SAMPLES: usize = 16_000 * 150 / 1000;
 /// Voice activation: silence longer than this (ms worth of samples) resets
-/// the accumulated run — pauses between syllables (up to this) do not.
+/// the accumulated run — pauses between syllables (up to this) do not. The
+/// budget is deliberate: spaced impulses stack through it, so two desk taps
+/// (or a tap then a word) start the recording — tap-to-start is a feature.
 const VOICE_GAP_MS: u128 = 120;
 const VOICE_GAP_SAMPLES: usize = (16_000 * VOICE_GAP_MS / 1000) as usize;
 /// Voice activation: pre-roll kept in idle so the first word of the
