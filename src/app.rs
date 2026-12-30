@@ -915,7 +915,7 @@ impl eframe::App for VoiceApp {
                 log_line(&crate::i18n::fill(u.update_log, &[&tag]));
                 self.app.update = Some(tag);
                 self.app.update_toast_until =
-                    Some(Instant::now() + Duration::from_secs(30));
+                    Some(Instant::now() + Duration::from_secs(20));
             }
             ctx.request_repaint();
         }

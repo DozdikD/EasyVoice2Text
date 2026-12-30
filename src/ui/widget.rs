@@ -611,18 +611,18 @@ pub fn draw_hint(a: &mut App, ctx: &Context) {
 }
 
 /// Update toast: a small glass bubble under the widget announcing a newer
-/// release; clicking it applies the update. Shown for 30 s after the check
-/// finds something (the green menu badge stays regardless), and yields to
-/// the welcome toast while that one is up.
+/// release. Purely informational (the update itself runs from the menu):
+/// it lives 20 s after the check finds something (the green menu badge
+/// stays regardless) and yields to the welcome toast while that one is up.
 pub fn draw_update_toast(a: &mut App, ctx: &Context) {
-    let Some(tag) = a.update.clone() else {
+    if a.update.is_none() {
         return;
-    };
+    }
     let until = match a.update_toast_until {
         Some(t) => t,
         None => return,
     };
-    if until.elapsed().as_secs_f32() > 30.0 {
+    if until.elapsed().as_secs_f32() > 20.0 {
         a.update_toast_until = None;
         return;
     }
@@ -633,7 +633,12 @@ pub fn draw_update_toast(a: &mut App, ctx: &Context) {
     }
     let wr = widget_rect(ctx);
     let screen = screen_rect_pt(ctx);
-    let (w, h) = (240.0, 34.0);
+    let light = a.theme_light;
+    let u = crate::i18n::ui(&a.settings.lang);
+    let text = u.update_toast;
+    // Size the bubble to its text (rough metric: ~6.5 px per glyph at
+    // size 12 plus padding), clamped so tiny/huge strings stay sane.
+    let (w, h) = ((text.chars().count() as f32 * 6.5 + 28.0).clamp(240.0, 420.0), 34.0);
     let x = if wr.max.x + 8.0 + w <= screen.max.x {
         wr.max.x + 8.0
     } else {
@@ -652,10 +657,6 @@ pub fn draw_update_toast(a: &mut App, ctx: &Context) {
     if !crate::win32::glass_window_exists("v2t_upd") {
         builder = builder.with_position(Pos2::new(x, y));
     }
-    let light = a.theme_light;
-    let u = crate::i18n::ui(&a.settings.lang);
-    let text = crate::i18n::fill(u.update_toast, &[&tag]);
-    let mut clicked = false;
     ctx.show_viewport_immediate(
         egui::ViewportId::from_hash_of("v2t_upd"),
         builder,
@@ -683,15 +684,11 @@ pub fn draw_update_toast(a: &mut App, ctx: &Context) {
                 )
                 .show(ui, |ui| {
                     ui.centered_and_justified(|ui| {
-                        let r = ui.label(egui::RichText::new(&text).color(fg).size(12.0));
-                        clicked = r.clicked();
+                        ui.label(egui::RichText::new(text).color(fg).size(12.0));
                     });
                 });
         },
     );
-    if clicked {
-        crate::app::do_update(a);
-    }
     // The idle widget renders no frames; keep the toast timer alive.
     ctx.request_repaint();
 }
