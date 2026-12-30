@@ -212,6 +212,11 @@ pub struct App {
     pub update: Option<String>,
     /// Auto-hide deadline of the update toast (the menu badge stays).
     pub update_toast_until: Option<Instant>,
+    /// True once the update toast has actually been drawn at least once
+    /// since it was armed: an expiry without a draw means the root window
+    /// was hidden (collapsed to the tray) the whole time, and the toast
+    /// gets a fresh window instead of being dropped unseen.
+    pub update_toast_shown: bool,
     /// Live stage of a running update (status window); None when idle.
     pub upd_status: Option<crate::update::Stage>,
     /// System user name for the welcome message.
@@ -226,6 +231,11 @@ pub struct App {
     /// inside the widget, so movement is detected through this instead of
     /// egui's drag events. None while no button is held.
     pub drag_prev: Option<egui::Pos2>,
+    /// Window rect at the FIRST held frame of the current gesture: the
+    /// per-frame 1.5 pt threshold misses SLOW drags (every step under
+    /// the threshold), so the release compares the TOTAL travel against
+    /// this origin instead. None while no button is held.
+    pub drag_start: Option<egui::Pos2>,
     /// Set when a widget press dismissed the open settings menu: the
     /// matching release-click only closes the menu and must not also
     /// toggle a recording. Cleared at the start of every fresh gesture.
@@ -459,11 +469,13 @@ impl App {
             user_name: std::env::var("USERNAME").unwrap_or_default(),
             update: None,
             update_toast_until: None,
+            update_toast_shown: false,
             upd_status: None,
             pulse: 0,
             drag_moved: false,
             drag_persist: false,
             drag_prev: None,
+            drag_start: None,
             menu_absorb: false,
             menu_open: false,
             menu_at: None,
@@ -728,6 +740,11 @@ pub fn start_recording() {
 /// Serialises the paste workers: two quick dictations could otherwise
 /// interleave clipboard-set / Ctrl+V and paste the newer text twice.
 static PASTE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+/// Number of paste workers still running (clipboard + focus settle +
+/// inject). The exit path waits for it to drain: closing the viewport
+/// right after `finish_recording` spawned one would kill the paste
+/// before the text lands (a regression the sync version never had).
+static PASTE_PENDING: AtomicUsize = AtomicUsize::new(0);
 
 /// Freeze the session, collect the final text, log it, copy to clipboard,
 /// then focus the paste target (the last external window the tracker saw —
@@ -759,6 +776,7 @@ pub fn finish_recording() {
     // a session), so a missing session means a double finish — just settle.
     let Some(mut s) = a.session.take() else {
         a.set_mode(Mode::Idle);
+        a.level = 0.0;
         return;
     };
     if !a.buf.is_empty() {
@@ -812,6 +830,7 @@ pub fn finish_recording() {
     // a fresh user action may interleave — harmless.
     let target0 = a.target_hwnd.load(Ordering::Relaxed);
     let lang = a.settings.lang.clone();
+    PASTE_PENDING.fetch_add(1, Ordering::Relaxed);
     std::thread::spawn(move || {
         let _guard = PASTE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let u = crate::i18n::ui(&lang);
@@ -855,6 +874,9 @@ pub fn finish_recording() {
             }
             Err(e) => log_line(&crate::i18n::fill(u.clip_unavailable, &[&e])),
         }
+        // Release the exit gate (see PASTE_PENDING): the quit path waits
+        // for this to reach zero before closing the viewport.
+        PASTE_PENDING.fetch_sub(1, Ordering::Relaxed);
     });
 }
 
@@ -1069,12 +1091,20 @@ impl eframe::App for VoiceApp {
         // Periodic re-checks repeat the same tag: log every time, but toast
         // only when the found tag actually changed.
         while let Ok(tag) = self.app.update_rx.try_recv() {
+            // An update is already running (status window up) or the exit
+            // is armed: a late-found tag would only flash the badge/toast
+            // for a frame before the restart swaps the process — and the
+            // new build re-checks anyway.
+            if self.app.upd_status.is_some() || self.app.quitting {
+                continue;
+            }
             let u = crate::i18n::ui(&self.app.settings.lang);
             log_line(&crate::i18n::fill(u.update_log, &[&tag]));
             if self.app.update.as_deref() != Some(tag.as_str()) {
                 self.app.update = Some(tag);
                 self.app.update_toast_until =
                     Some(Instant::now() + Duration::from_secs(20));
+                self.app.update_toast_shown = false;
                 ctx.request_repaint();
             }
         }
@@ -1186,6 +1216,14 @@ impl eframe::App for VoiceApp {
                 // pasted instead of silently dropped on exit.
                 if self.app.mode() == Mode::Recording {
                     finish_recording();
+                }
+                // A paste worker may still be mid-flight (clipboard +
+                // 60 ms focus settle + inject): closing the viewport now
+                // would kill it before the text lands. Wait it out —
+                // ~100 ms at most — then take the normal exit path.
+                if PASTE_PENDING.load(Ordering::Relaxed) > 0 {
+                    ctx.request_repaint();
+                    return;
                 }
                 remove_tray();
                 ctx.send_viewport_cmd(ViewportCommand::Close);

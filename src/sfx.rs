@@ -7,10 +7,12 @@ use std::sync::{Arc, Mutex};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 
-/// Hard cap on queued samples: a vanished or stalled output device stops
-/// draining, and the queue must not grow without bound — the oldest
-/// samples are dropped instead (≈0.5 s of stereo audio at 48 kHz).
-const MAX_QUEUE: usize = 48_000;
+/// Queue length cap in seconds of audio: a vanished or stalled output
+/// device stops draining, and the queue must not grow without bound —
+/// the oldest samples are dropped instead. The cap is TIME-based, not a
+/// fixed sample count: at 96 kHz (or with two chimes back to back) a
+/// 48 000-sample cap would slice the tail off a just-started chime.
+const MAX_QUEUE_SECS: f32 = 1.0;
 
 /// Marimba-like pluck: fundamental plus weak harmonics under an exponential
 /// decay, with a short attack so the note start does not click.
@@ -98,7 +100,8 @@ impl Sfx {
                 q.push_back(s);
             }
         }
-        while q.len() > MAX_QUEUE {
+        let cap = (self.sr as f32 * self.ch as f32 * MAX_QUEUE_SECS) as usize;
+        while q.len() > cap {
             q.pop_front();
         }
     }

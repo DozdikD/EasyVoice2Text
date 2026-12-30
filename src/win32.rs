@@ -763,10 +763,18 @@ pub fn start_hook_thread(app_ptr: AppPtr, tx: mpsc::Sender<(u32, Modifiers)>, ct
                 }
             }
             // Tray icon retry: NIM_ADD went out without an icon (the first
-            // mic_icon() failed on a transient DIB/DC error) — retry at a
-            // slow cadence and hot-swap the icon in once one is created.
-            if tick % 40 == 0 && !TRAY_ICON_OK.load(std::sync::atomic::Ordering::Relaxed) {
-                let h = *TRAY_HWND.lock().unwrap();
+            // mic_icon() failed on a transient DIB/DC error) — retry with
+            // exponential backoff and hot-swap the icon in once one is
+            // created. The MODIFY result is checked too: a rejected swap
+            // keeps the retry alive (and drops the orphan icon) instead of
+            // latching TRAY_ICON_OK on a failure.
+            let tries = TRAY_ICON_TRIES.load(std::sync::atomic::Ordering::Relaxed);
+            if tries < 6
+                && !TRAY_ICON_OK.load(std::sync::atomic::Ordering::Relaxed)
+                && tick.is_multiple_of(40u32 << tries.min(4))
+            {
+                TRAY_ICON_TRIES.store(tries + 1, std::sync::atomic::Ordering::Relaxed);
+                let h = *TRAY_HWND.lock().unwrap_or_else(|e| e.into_inner());
                 if h != 0 {
                     let icon = mic_icon();
                     if icon != 0 {
@@ -776,8 +784,12 @@ pub fn start_hook_thread(app_ptr: AppPtr, tx: mpsc::Sender<(u32, Modifiers)>, ct
                         nid.uID = 1;
                         nid.uFlags = NIF_ICON;
                         nid.hIcon = icon as _;
-                        unsafe { Shell_NotifyIconW(NIM_MODIFY, &nid) };
-                        TRAY_ICON_OK.store(true, std::sync::atomic::Ordering::Relaxed);
+                        let ok = unsafe { Shell_NotifyIconW(NIM_MODIFY, &nid) };
+                        if ok != 0 {
+                            TRAY_ICON_OK.store(true, std::sync::atomic::Ordering::Relaxed);
+                        } else {
+                            unsafe { DestroyIcon(icon as _) };
+                        }
                     }
                 }
             }
@@ -1200,6 +1212,11 @@ static TRAY_HWND: Mutex<usize> = Mutex::new(0);
 /// `mic_icon()` succeeded, and the pump loop retries (NIM_MODIFY) while it
 /// is false — a failed icon would otherwise stay blank all session.
 static TRAY_ICON_OK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Attempts left in the tray-icon retry above: each failure doubles the
+/// backoff (40 → 80 → … → 640 pump ticks ≈ 0.2–3.2 s, six tries ≈ 12 s
+/// total), so a permanent failure (headless session, exhausted desktop
+/// heap) stops retrying instead of spamming the icon-error log forever.
+static TRAY_ICON_TRIES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 /// Remove the tray icon on app exit so no ghost icon lingers in the
 /// notification area until hover.

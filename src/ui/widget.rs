@@ -506,6 +506,13 @@ pub fn draw_widget(a: &mut App, ctx: &Context, ui: &mut egui::Ui) {
             // instead. The first held frame arms the watch; any real
             // movement marks the release as a drag.
             if let Some(r) = ctx.input(|i| i.viewport().outer_rect) {
+                // First held frame: remember the gesture origin — the
+                // per-frame threshold below misses SLOW drags (every step
+                // under it), and the release compares the TOTAL travel
+                // against this origin instead.
+                if a.drag_prev.is_none() {
+                    a.drag_start = Some(r.min);
+                }
                 // Any real movement marks the release as a drag.
                 if let Some(prev) = a.drag_prev
                     // 1.5 pt: at 175% DPI one physical px of DWM jitter is
@@ -518,16 +525,26 @@ pub fn draw_widget(a: &mut App, ctx: &Context, ui: &mut egui::Ui) {
                 a.drag_prev = Some(r.min);
             }
         }
-    } else if a.drag_prev.is_some() && a.drag_moved {
-        // Release after a real drag: persist the drop spot so the saved
-        // position survives collapses and drives the spawn/collapse
-        // geometry (the drag_stopped event alone never fires under OS drag).
-        // One frame deferred (see the top of the interaction block): under
-        // OS drag the outer_rect lags the real window position by a frame.
-        a.drag_persist = true;
+    } else {
+        // Release frame: a slow drag slipped past the per-frame 1.5 pt
+        // jitter threshold — judge the TOTAL window travel since the
+        // press. A stationary press stays a click; anything that
+        // travelled (the OS drag moved the widget under the pointer) is
+        // a drag: persist the drop spot and suppress the release-click
+        // toggle below.
+        if let (Some(start), Some(r)) =
+            (a.drag_start, ctx.input(|i| i.viewport().outer_rect))
+            && (r.min - start).length() > 1.5
+        {
+            a.drag_moved = true;
+        }
+        if a.drag_moved {
+            a.drag_persist = true;
+        }
     }
     if a.drag_prev.is_some() && !response.is_pointer_button_down_on() {
         a.drag_prev = None;
+        a.drag_start = None;
     }
     if response.dragged() {
         a.drag_moved = true;
@@ -690,16 +707,25 @@ pub fn draw_update_toast(a: &mut App, ctx: &Context) {
         a.update_toast_until = Some(
             std::time::Instant::now() + std::time::Duration::from_secs(20),
         );
+        a.update_toast_shown = false;
         hide();
         ctx.request_repaint();
         return;
     }
     if until.elapsed().as_secs_f32() > 20.0 {
-        a.update_toast_until = None;
-        hide();
-        return;
+        if a.update_toast_shown {
+            a.update_toast_until = None;
+            hide();
+            return;
+        }
+        // The deadline ran out while the root window was hidden (the app
+        // sat collapsed in the tray): the toast never got a single frame.
+        // Show it now with a fresh 20 s window instead of dropping it
+        // unseen.
+        a.update_toast_until = Some(std::time::Instant::now());
     }
     ctx.send_viewport_cmd_to(vp, ViewportCommand::Visible(true));
+    a.update_toast_shown = true;
     let wr = widget_rect(ctx);
     let screen = screen_rect_pt(ctx, vp);
     let light = a.theme_light;
