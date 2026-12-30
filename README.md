@@ -23,24 +23,6 @@
 
 ---
 
-## Содержание
-
-- [🪶 Малый вес — большой плюс](#-малый-вес--большой-плюс)
-- [🖥️ На каком железе](#-на-каком-железе)
-- [🤔 Почему ещё одна диктовка?](#-почему-ещё-одна-диктовка)
-- [⚡ Как это работает](#-как-это-работает)
-- [🖱️ Жесты и управление](#-жесты-и-управление)
-- [⚙️ Настройки меню](#-настройки-меню)
-- [🚀 Установка](#-установка)
-- [📄 CLI](#-cli)
-- [🧰 Сборка из исходников](#-сборка-из-исходников)
-- [📁 Файлы и хранение](#-файлы-и-хранение)
-- [⚠️ Известные ограничения](#-известные-ограничения)
-- [🧩 Заметки](#-заметки)
-- [📄 Лицензия](#-лицензия)
-
----
-
 ## 🪶 Малый вес — большой плюс
 
 Один из главных плюсов: весь набор — **~53 MB** распакованного (~42 MB в
@@ -211,24 +193,6 @@ Everything is local: [tinyasr](https://github.com/dkaraush/tinyasr), no cloud, n
 ![demo](models/demo.gif)
 
 </div>
-
----
-
-## Table of contents
-
-- [🪶 Small footprint — big plus](#-small-footprint--big-plus)
-- [🖥️ What hardware you need](#-what-hardware-you-need)
-- [🤔 Why yet another dictation app?](#-why-yet-another-dictation-app)
-- [⚡ How it works](#-how-it-works)
-- [🖱️ Gestures and controls](#-gestures-and-controls)
-- [⚙️ Menu settings](#-menu-settings)
-- [🚀 Installation](#-installation)
-- [📄 CLI](#-cli)
-- [🧰 Building from source](#-building-from-source)
-- [📁 Files and storage](#-files-and-storage)
-- [⚠️ Known limitations](#-known-limitations)
-- [🧩 Notes](#-notes)
-- [📄 License](#-license)
 
 ---
 
