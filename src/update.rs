@@ -139,52 +139,66 @@ fn zip_asset(body: &str) -> Option<(String, usize)> {
     None
 }
 
+/// Fetch the release API, pick the zip asset and download it into `dir`,
+/// retrying while the asset list is empty or the response is not a zip:
+/// a release re-upload can 404 a URL we already fetched. Returns the asset
+/// size (the progress-bar total).
+fn fetch_zip(dir: &std::path::Path) -> Result<usize, String> {
+    use std::io::Read;
+    let zip = dir.join("update.zip");
+    let mut last = String::from("no zip asset");
+    for _attempt in 0..4 {
+        let body = curl(&["-sL", "--max-time", "15", API]).ok_or("github api")?;
+        let Some((url, size)) = zip_asset(&body) else {
+            last = "no zip asset".into();
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            continue;
+        };
+        // Download with progress: curl runs as a child while we poll the
+        // file size against the asset total and report the stage to the UI.
+        send_stage(Stage::Download(0, size));
+        let mut child = cmd("curl.exe")
+            .args(["-sL", "--max-time", "300", "-o"])
+            .arg(&zip)
+            .arg(&url)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        loop {
+            match child.try_wait() {
+                Ok(Some(s)) if s.success() => break,
+                Ok(Some(_)) => break,
+                Ok(None) => {}
+                Err(e) => return Err(e.to_string()),
+            }
+            let done = std::fs::metadata(&zip).map(|m| m.len()).unwrap_or(0) as usize;
+            send_stage(Stage::Download(done, size));
+            std::thread::sleep(std::time::Duration::from_millis(150));
+        }
+        // A 404 body ("Not Found") is not a zip: the asset was replaced
+        // between the API call and the download — retry with a fresh URL.
+        let mut f = std::fs::File::open(&zip).map_err(|e| e.to_string())?;
+        let mut head = [0u8; 2];
+        let magic = f.read(&mut head).unwrap_or(0) == 2 && head == *b"PK";
+        if magic {
+            return Ok(size);
+        }
+        last = "download failed".into();
+        std::thread::sleep(std::time::Duration::from_secs(2));
+    }
+    Err(last)
+}
+
 /// Download the release zip, unpack it, swap the exe in place (the old one
 /// is kept as *.old as a rollback copy) and refresh models. Relaunches the
 /// new build through a delayed cmd start, so the single-instance mutex is
 /// free by the time the child checks it. Blocks for the whole transfer —
 /// the caller runs it on a worker thread.
 pub fn apply(_tag: &str) -> Result<(), String> {
-    // The asset list can briefly empty out while a release is being
-    // re-uploaded; retry a few times before giving up.
-    let (url, size) = {
-        let mut found = None;
-        for attempt in 0..4 {
-            let body = curl(&["-sL", "--max-time", "15", API]).ok_or("github api")?;
-            if let Some(a) = zip_asset(&body) {
-                found = Some(a);
-                break;
-            }
-            if attempt < 3 {
-                std::thread::sleep(std::time::Duration::from_secs(2));
-            }
-        }
-        found.ok_or("no zip asset")?
-    };
     let dir = std::env::temp_dir().join("EasyVoice2Text-update");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    fetch_zip(&dir)?;
     let zip = dir.join("update.zip");
-    // Download with progress: curl runs as a child while we poll the file
-    // size against the asset total and report the stage to the UI.
-    send_stage(Stage::Download(0, size));
-    let mut child = cmd("curl.exe")
-        .args(["-sL", "--max-time", "300", "-o"])
-        .arg(&zip)
-        .arg(&url)
-        .spawn()
-        .map_err(|e| e.to_string())?;
-    loop {
-        match child.try_wait() {
-            Ok(Some(s)) if s.success() => break,
-            Ok(Some(_)) => return Err("download failed".into()),
-            Ok(None) => {}
-            Err(e) => return Err(e.to_string()),
-        }
-        let done = std::fs::metadata(&zip).map(|m| m.len()).unwrap_or(0) as usize;
-        send_stage(Stage::Download(done, size));
-        std::thread::sleep(std::time::Duration::from_millis(150));
-    }
     send_stage(Stage::Unpack);
     let ok = cmd("tar.exe")
         .args(["-xf"])
