@@ -27,6 +27,10 @@ pub struct Settings {
     pub lang: String,
     /// Microphone device name (None = system default).
     pub mic: Option<String>,
+    /// Mic sensitivity 0..1: moves both "counts as voice" gates (raw level
+    /// and Silero VAD probability). 0.5 = the historical defaults; higher
+    /// = more sensitive (quiet mics), lower = stricter (noisy rooms).
+    pub mic_sens: f32,
     /// Widget window position in screen points (None = center on screen).
     pub overlay_x: Option<i32>,
     pub overlay_y: Option<i32>,
@@ -51,6 +55,7 @@ impl Default for Settings {
             custom_grace_ms: CUSTOM_GRACE_DEFAULT_MS,
             lang: "ru".to_string(),
             mic: None,
+            mic_sens: 0.5,
             overlay_x: None,
             overlay_y: None,
             overlay_visible: true,
@@ -135,6 +140,11 @@ impl Settings {
                     lang_saved = true;
                 }
                 "mic" => s.mic = if v.is_empty() { None } else { Some(v.to_string()) },
+                "mic_sens" => {
+                    if let Ok(v) = v.parse::<f32>() {
+                        s.mic_sens = v.clamp(0.0, 1.0);
+                    }
+                }
                 "overlay_x" => s.overlay_x = v.parse().ok(),
                 "overlay_y" => s.overlay_y = v.parse().ok(),
                 "overlay_visible" => s.overlay_visible = v == "true" || v == "1",
@@ -167,6 +177,18 @@ impl Settings {
         s
     }
 
+    /// RMS level above which raw mic input counts as voice (it resets the
+    /// auto-stop deadline). More sensitive -> lower gate.
+    pub fn level_gate(&self) -> f32 {
+        0.24 * (1.0 - self.mic_sens)
+    }
+
+    /// Silero VAD probability above which an end-of-utterance event counts
+    /// as speech and extends the deadline. More sensitive -> lower gate.
+    pub fn vad_gate(&self) -> f32 {
+        0.8 - 0.6 * self.mic_sens
+    }
+
     pub fn save(&self) {
         let t = std::time::Instant::now();
         let Some(p) = Settings::path() else {
@@ -176,7 +198,7 @@ impl Settings {
             let _ = std::fs::create_dir_all(dir);
         }
         let body = format!(
-            "hotkey={}\nptt={}\nautostop={}\nsounds={}\ngrace_ms={}\ncustom_grace_ms={}\nlang={}\nmic={}\noverlay_x={}\noverlay_y={}\noverlay_visible={}\nlog_visible={}\ntheme={}\nhint_enabled={}\nautostart={}\n",
+            "hotkey={}\nptt={}\nautostop={}\nsounds={}\ngrace_ms={}\ncustom_grace_ms={}\nlang={}\nmic={}\nmic_sens={}\noverlay_x={}\noverlay_y={}\noverlay_visible={}\nlog_visible={}\ntheme={}\nhint_enabled={}\nautostart={}\n",
             self.hotkey,
             self.ptt,
             self.autostop,
@@ -185,6 +207,7 @@ impl Settings {
             self.custom_grace_ms,
             self.lang,
             self.mic.as_deref().unwrap_or(""),
+            self.mic_sens,
             self.overlay_x.map(|x| x.to_string()).unwrap_or_default(),
             self.overlay_y.map(|y| y.to_string()).unwrap_or_default(),
             self.overlay_visible,

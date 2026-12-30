@@ -914,7 +914,7 @@ impl eframe::App for VoiceApp {
             // the countdown, silence arms it — the pause counts from the
             // last sound, not from the last ASR event. With a 5-10 s grace
             // this leaves plenty of room for inter-word pauses.
-            if self.app.level > 0.12 {
+            if self.app.level > self.app.settings.level_gate() {
                 self.app.eou_deadline = None;
             } else if self.app.eou_deadline.is_none() && !self.app.ptt_rec {
                 self.app.eou_deadline = Some(
@@ -968,7 +968,8 @@ impl eframe::App for VoiceApp {
                         // recording (widget click, even with the PTT setting
                         // on) keeps the auto-stop.
                         Event::Eou { p, .. }
-                            if p > 0.5 && self.app.settings.autostop
+                            if p > self.app.settings.vad_gate()
+                                && self.app.settings.autostop
                                 && !self.app.ptt_rec =>
                         {
                             self.app.eou_deadline = Some(

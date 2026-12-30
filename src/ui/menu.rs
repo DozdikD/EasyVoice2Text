@@ -505,6 +505,83 @@ fn menu_body(a: &mut App, ui: &mut egui::Ui, ctx: &Context, close: &mut bool) {
         a.settings.save();
         audio::open_mic();
     }
+    // Mic sensitivity: one slider moves both "counts as voice" gates (raw
+    // level and Silero VAD probability). 50% keeps the historical defaults;
+    // left = noisy rooms (stricter), right = quiet mics (more lenient).
+    // Same painter pattern as toggle_row: exact-height row, label at
+    // left_center, value at right_center, track+knob on the row's center
+    // line — so nothing can sit a pixel off the text baseline.
+    ui.add_space(6.0);
+    let (row_rect, _) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width(), 26.0),
+        egui::Sense::hover(),
+    );
+    let text_col = ui.visuals().text_color();
+    let p = ui.painter();
+    let font_id = egui::FontId::proportional(14.0);
+    p.text(
+        row_rect.left_center() + egui::vec2(2.0, 0.0),
+        egui::Align2::LEFT_CENTER,
+        u.mic_sens,
+        font_id.clone(),
+        text_col,
+    );
+    let sens_pct = a.settings.mic_sens * 100.0;
+    let val_text = format!("{:.0}%", sens_pct);
+    p.text(
+        row_rect.right_center() + egui::vec2(-2.0, 0.0),
+        egui::Align2::RIGHT_CENTER,
+        val_text.clone(),
+        font_id.clone(),
+        text_col,
+    );
+    // Track geometry: fills the free span between the label and the percent
+    // readout (widths measured in logical px, so it survives any DPI scale).
+    let label_w = p
+        .layout_no_wrap(u.mic_sens.to_string(), font_id.clone(), text_col)
+        .size()
+        .x;
+    let val_w = p.layout_no_wrap(val_text, font_id, text_col).size().x;
+    let x0 = row_rect.min.x + 2.0 + label_w + 14.0;
+    let x1 = row_rect.max.x - 2.0 - val_w - 12.0;
+    // Text ink center sits ~4.5 phys px (2.5 logical) below the galley rect
+    // center (font descent); the switch rows hide this behind their tall
+    // pill, a thin track does not — so center the track on the ink line.
+    let cy = row_rect.center().y + 2.5;
+    let knob_x = x0 + (sens_pct / 100.0).clamp(0.0, 1.0) * (x1 - x0);
+    let hit = egui::Rect::from_min_max(
+        egui::pos2(x0 - 10.0, row_rect.min.y),
+        egui::pos2(x1 + 10.0, row_rect.max.y),
+    );
+    let resp = ui.interact(hit, ui.scope_id().with("mic_sens"), egui::Sense::click_and_drag());
+    let track_col = Color32::from_gray(if ui.visuals().dark_mode { 90 } else { 170 });
+    // Chunky track like the menu's native controls (switch track is 20px).
+    let th = 10.0;
+    // Filled part: accent from the start to the knob.
+    p.rect(
+        egui::Rect::from_min_max(egui::pos2(x0, cy - th / 2.0), egui::pos2(knob_x, cy + th / 2.0)),
+        th / 2.0,
+        ui.visuals().selection.bg_fill,
+        egui::Stroke::NONE,
+        egui::StrokeKind::Middle,
+    );
+    // Rest of the track in neutral gray.
+    p.rect(
+        egui::Rect::from_min_max(egui::pos2(knob_x, cy - th / 2.0), egui::pos2(x1, cy + th / 2.0)),
+        th / 2.0,
+        track_col,
+        egui::Stroke::NONE,
+        egui::StrokeKind::Middle,
+    );
+    // Knob: white disc, same as the switch rows.
+    p.circle(egui::pos2(knob_x, cy), 9.0, Color32::WHITE, egui::Stroke::NONE);
+    if (resp.dragged() || resp.clicked())
+        && let Some(hp) = resp.interact_pointer_pos()
+    {
+        let nt = ((hp.x - x0) / (x1 - x0)).clamp(0.0, 1.0);
+        a.settings.mic_sens = nt;
+        a.settings.save();
+    }
 
     // --- Window ---
     ui.add_space(10.0);

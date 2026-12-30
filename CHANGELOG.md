@@ -2,6 +2,18 @@
 
 All notable changes to this project, tagged in git (`vX.Y.Z`).
 
+## [1.3.0] - 2026-12-30
+
+- Mic sensitivity slider in the settings menu (0-100%, default 50% = old
+  behavior). One control moves both "counts as voice" gates: the raw RMS
+  level gate and the Silero VAD probability gate. Left = noisy rooms
+  (stricter), right = quiet mics (more lenient); the recording autostop
+  now fires exactly when the slider says it should.
+- The slider is a custom painter-drawn control matching the switch rows:
+  label left, track + percent readout right, all centered on the text
+  ink line; track width is measured from the label/value galleys, so it
+  survives any DPI scale.
+
 ## [1.2.4] - 2026-12-30
 
 - A missing or empty `models\` folder no longer kills the app silently:
