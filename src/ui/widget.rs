@@ -615,6 +615,10 @@ pub fn draw_hint(a: &mut App, ctx: &Context) {
 /// it lives 20 s after the check finds something (the green menu badge
 /// stays regardless) and yields to the welcome toast while that one is up.
 pub fn draw_update_toast(a: &mut App, ctx: &Context) {
+    if a.upd_status.is_some() {
+        // The status window owns the screen while an update runs.
+        return;
+    }
     let Some(tag) = a.update.clone() else {
         return;
     };
@@ -708,5 +712,86 @@ pub fn draw_update_toast(a: &mut App, ctx: &Context) {
         },
     );
     // The idle widget renders no frames; keep the toast timer alive.
+    ctx.request_repaint();
+}
+
+/// Status window of a running update: the current stage label plus a
+/// download progress bar. Centered on screen; it stays up until the app
+/// restarts into the new build (or shows the failure and waits).
+pub fn draw_update_status(a: &mut App, ctx: &Context) {
+    let Some(stage) = a.upd_status.clone() else {
+        return;
+    };
+    let light = a.theme_light;
+    let u = crate::i18n::ui(&a.settings.lang);
+    let (text, frac) = match &stage {
+        crate::update::Stage::Download(done, total) => {
+            if *total > 0 {
+                (
+                    crate::i18n::fill(u.upd_dl, &[&(done * 100 / total).to_string()]),
+                    Some(*done as f32 / *total as f32),
+                )
+            } else {
+                (u.upd_dl.to_string(), None)
+            }
+        }
+        crate::update::Stage::Unpack => (u.upd_unpack.to_string(), None),
+        crate::update::Stage::Install => (u.upd_install.to_string(), None),
+        crate::update::Stage::Restart => (u.upd_restart.to_string(), None),
+        crate::update::Stage::Failed(e) => (crate::i18n::fill(u.update_err, &[e]), None),
+    };
+    let (w, h) = (300.0, 84.0);
+    let screen = screen_rect_pt(ctx);
+    let pos = egui::pos2(screen.center().x - w / 2.0, screen.center().y - h / 2.0);
+    let mut builder = egui::ViewportBuilder::default()
+        .with_title("v2t_updst")
+        .with_decorations(false)
+        .with_transparent(true)
+        .with_always_on_top()
+        .with_taskbar(false)
+        .with_inner_size(egui::vec2(w, h))
+        .with_resizable(false);
+    if !crate::win32::glass_window_exists("v2t_updst") {
+        builder = builder.with_position(pos);
+    }
+    ctx.show_viewport_immediate(
+        egui::ViewportId::from_hash_of("v2t_updst"),
+        builder,
+        |ui, _| {
+            let (fill, stroke, fg) = if light {
+                (
+                    Color32::from_rgba_unmultiplied(250, 250, 252, 240),
+                    Color32::from_rgba_unmultiplied(255, 255, 255, 200),
+                    Color32::from_rgb(30, 30, 34),
+                )
+            } else {
+                (
+                    Color32::from_rgba_unmultiplied(26, 28, 36, 240),
+                    Color32::from_rgba_unmultiplied(255, 255, 255, 26),
+                    Color32::from_rgb(235, 235, 240),
+                )
+            };
+            egui::CentralPanel::default()
+                .frame(
+                    egui::Frame::new()
+                        .fill(fill)
+                        .stroke(egui::Stroke::new(1.0, stroke))
+                        .inner_margin(egui::Margin::same(12))
+                        .corner_radius(egui::CornerRadius::same(10)),
+                )
+                .show(ui, |ui| {
+                    ui.vertical(|ui| {
+                        ui.add_space(4.0);
+                        ui.label(egui::RichText::new(&text).color(fg).size(13.0));
+                        if let Some(f) = frac {
+                            ui.add_space(6.0);
+                            ui.add(egui::ProgressBar::new(f).animate(true));
+                        }
+                    });
+                });
+        },
+    );
+    // Stages like unpack/install emit no progress messages; keep the
+    // window animating so the bar and label stay responsive.
     ctx.request_repaint();
 }

@@ -117,6 +117,8 @@ pub struct App {
     /// Update-check results from the worker thread: a newer release tag,
     /// or an empty string meaning "up to date" (manual checks only).
     update_rx: mpsc::Receiver<String>,
+    /// Update-pipeline stages from the worker thread (status window).
+    update_status_rx: mpsc::Receiver<crate::update::Stage>,
     // Recording pipeline. The session borrows `models` inside this same App;
     // sound because App is boxed once and only ever accessed via the raw
     // pointer (never moved afterwards), and `app()` hands out &'static mut.
@@ -197,6 +199,8 @@ pub struct App {
     pub update: Option<String>,
     /// Auto-hide deadline of the update toast (the menu badge stays).
     pub update_toast_until: Option<Instant>,
+    /// Live stage of a running update (status window); None when idle.
+    pub upd_status: Option<crate::update::Stage>,
     /// System user name for the welcome message.
     pub user_name: String,
     pub pulse: u32,
@@ -302,6 +306,7 @@ impl App {
         hotkey_rx: mpsc::Receiver<(GlobalHotKeyEvent, bool)>,
         key_rx: mpsc::Receiver<(u32, Modifiers)>,
         update_rx: mpsc::Receiver<String>,
+        update_status_rx: mpsc::Receiver<crate::update::Stage>,
     ) -> App {
         // The debug console never reopens on its own at startup: only the
         // widget shows until the user opens it (menu button / Ctrl+Shift+D),
@@ -347,6 +352,7 @@ impl App {
             toggle_hold: false,
             key_rx,
             update_rx,
+            update_status_rx,
             session: None,
             buf: Vec::new(),
             acc: Vec::new(),
@@ -398,6 +404,7 @@ impl App {
             user_name: std::env::var("USERNAME").unwrap_or_default(),
             update: None,
             update_toast_until: None,
+            upd_status: None,
             pulse: 0,
             drag_moved: false,
             drag_prev: None,
@@ -555,10 +562,15 @@ pub fn do_update(a: &mut App) {
     };
     let u = crate::i18n::ui(&a.settings.lang);
     log_line(&crate::i18n::fill(u.update_start, &[&tag]));
+    // The status window appears right away; the worker reports each stage.
+    a.upd_status = Some(crate::update::Stage::Download(0, 0));
     std::thread::spawn(move || {
         match crate::update::apply(&tag) {
             Ok(()) => std::process::exit(0),
-            Err(e) => log_line(&crate::i18n::fill(u.update_err, &[&e])),
+            Err(e) => {
+                log_line(&crate::i18n::fill(u.update_err, &[&e]));
+                crate::update::send_stage(crate::update::Stage::Failed(e));
+            }
         }
     });
 }
@@ -919,6 +931,12 @@ impl eframe::App for VoiceApp {
             }
             ctx.request_repaint();
         }
+        // Update-pipeline stages: drive the status window (download %,
+        // unpack, install, restart).
+        while let Ok(st) = self.app.update_status_rx.try_recv() {
+            self.app.upd_status = Some(st);
+            ctx.request_repaint();
+        }
 
         // Global hotkeys (forwarded from the watcher thread, each paired
         // with the PTT snapshot taken at event time).
@@ -1250,6 +1268,7 @@ impl eframe::App for VoiceApp {
         }
         ui::widget::draw_hint(&mut self.app, &ctx);
         ui::widget::draw_update_toast(&mut self.app, &ctx);
+        ui::widget::draw_update_status(&mut self.app, &ctx);
         let d = t_ui.elapsed();
         if d.as_millis() > 50 {
             eprintln!("slow ui frame: {:?} (log lines {})", d, self.app.log_hist.len());

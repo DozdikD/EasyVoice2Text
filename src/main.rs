@@ -79,6 +79,8 @@ fn main() {
     let (key_tx, key_rx) = mpsc::channel::<(u32, global_hotkey::hotkey::Modifiers)>();
     let (upd_tx, upd_rx) = mpsc::channel::<String>();
     update::install_tx(upd_tx.clone());
+    let (ust_tx, ust_rx) = mpsc::channel::<update::Stage>();
+    update::install_status_tx(ust_tx);
 
     // Force the DX12 backend: wgpu would otherwise pick Vulkan on Windows,
     // whose resize path hangs/janks (egui #7718) and whose presentation
@@ -121,6 +123,7 @@ fn main() {
                     hotkey_rx,
                     key_rx,
                     upd_rx,
+                    ust_rx,
                 ),
             };
             install_fonts(&cc.egui_ctx);
