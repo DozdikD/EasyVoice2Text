@@ -2,6 +2,38 @@
 
 All notable changes to this project, tagged in git (`vX.Y.Z`).
 
+## [1.5.9] - 2026-12-31
+
+- **Fifth audit pass — 35 fixes**:
+  - voice activation: a push-to-talk hold that was still running when
+    voice mode got switched on now ends on key release instead of
+    stretching to the recording cap;
+  - update checks: the release JSON parser is string-aware (a key
+    inside a value no longer shadows the real field), the check worker
+    re-reads the interface language on every check instead of keeping
+    the launch-time one, and the temp folder is per-process;
+  - placement: hint/toast/bubble windows no longer run off the right
+    screen edge on their first frame — the not-yet-created viewport
+    reported a default 1.0 scale instead of the real DPI;
+  - hotkey capture: a captured key could reach the UI twice (LL hook
+    plus the GetAsyncKeyState fallback); the fallback now only takes
+    over when the hook chain goes quiet;
+  - the "custom" pause segment survives a restart even when set to
+    exactly 2/5/10 s (the choice is persisted, not derived);
+  - sonar rings no longer judder after a day of uptime (the phase
+    accumulator wraps), and fade alphas round instead of truncate;
+  - the custom pause and length cap no longer arm an unused deadline
+    when autostop is off, and the stop log names the real cause;
+  - the debug console renders a bounded tail of the 4000-line history
+    instead of laying out every line each frame;
+  - misc: stale HWNDs pruned from the window-proc map, the autostart
+    registry value survives non-UTF-8 paths, the 16 kHz mono mic path
+    no longer pays a resampler round-trip per chunk, the ✕ close
+    button sits inside the card's rounded corner, switch animations
+    are time-based (same speed at 60 and 144 Hz), and a broken
+    duplicate `overlay_x/y` in the ini no longer blanks the widget
+    position.
+
 ## [1.5.8] - 2026-12-31
 
 - **Periodic update checks**: the GitHub release check now repeats every
