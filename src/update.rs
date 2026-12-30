@@ -2,8 +2,19 @@
 //! download the zip, unpack it with tar.exe, swap the exe in place and
 //! relaunch. No extra crates: curl.exe and tar.exe ship with Windows 10+.
 
+use std::os::windows::process::CommandExt;
 use std::process::Command;
 use std::sync::mpsc;
+
+/// CREATE_NO_WINDOW: the app is windows-subsystem (no console of its own);
+/// without the flag every curl/tar/cmd child flashes a console window.
+const NO_WINDOW: u32 = 0x0800_0000;
+
+fn cmd(prog: &str) -> Command {
+    let mut c = Command::new(prog);
+    c.creation_flags(NO_WINDOW);
+    c
+}
 
 const API: &str = "https://api.github.com/repos/DozdikD/EasyVoice2Text/releases/latest";
 
@@ -17,7 +28,7 @@ pub fn install_tx(tx: mpsc::Sender<String>) {
 }
 
 fn curl(args: &[&str]) -> Option<String> {
-    let out = Command::new("curl.exe").args(args).output().ok()?;
+    let out = cmd("curl.exe").args(args).output().ok()?;
     if !out.status.success() {
         return None;
     }
@@ -100,7 +111,7 @@ pub fn apply(_tag: &str) -> Result<(), String> {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let zip = dir.join("update.zip");
-    let ok = Command::new("curl.exe")
+    let ok = cmd("curl.exe")
         .args(["-sL", "--max-time", "300", "-o"])
         .arg(&zip)
         .arg(&url)
@@ -110,7 +121,7 @@ pub fn apply(_tag: &str) -> Result<(), String> {
     if !ok {
         return Err("download failed".into());
     }
-    let ok = Command::new("tar.exe")
+    let ok = cmd("tar.exe")
         .args(["-xf"])
         .arg(&zip)
         .arg("-C")
@@ -143,12 +154,12 @@ pub fn apply(_tag: &str) -> Result<(), String> {
             }
         }
     }
-    let cmd = format!(
+    let cmdline = format!(
         "ping -n 3 127.0.0.1 >NUL & start \"\" \"{}\"",
         exe.display()
     );
-    Command::new("cmd")
-        .args(["/C", &cmd])
+    cmd("cmd")
+        .args(["/C", &cmdline])
         .spawn()
         .map_err(|e| e.to_string())?;
     Ok(())
