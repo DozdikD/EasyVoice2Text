@@ -584,7 +584,11 @@ pub fn draw_widget(a: &mut App, ctx: &Context, ui: &mut egui::Ui) {
         // Persist wherever the user dropped the widget.
         persist_widget_pos(ctx, a);
     }
-    if clicked && !a.drag_moved && !std::mem::take(&mut a.menu_absorb) {
+    // An absorbed click belongs to the open menu (it closes the menu
+    // instead of toggling the recording): keep the flag so the hint
+    // below does not count it as "looking at the hint" either.
+    let absorbed = std::mem::take(&mut a.menu_absorb);
+    if clicked && !a.drag_moved && !absorbed {
         toggle_recording();
     }
     // Like the left click: a drag that moved the window must not count as
@@ -605,7 +609,7 @@ pub fn draw_widget(a: &mut App, ctx: &Context, ui: &mut egui::Ui) {
     // the window keeps it: dragging the disc is not "looking at the
     // hint", and the hint should survive until a real click or the 5 s
     // timeout.
-    if !a.hint_done && ((clicked && !a.drag_moved) || secondary) {
+    if !a.hint_done && ((clicked && !a.drag_moved && !absorbed) || secondary) {
         a.hint_done = true;
         crate::ui::shared::set_hint_visible(ctx, false);
     }
@@ -920,7 +924,7 @@ pub fn draw_update_status(a: &mut App, ctx: &Context) {
             // between progress ticks instead of blinking.
             if *total > 0 {
                 let now = std::time::Instant::now();
-                let mut hist = DL_HIST.lock().unwrap();
+                let mut hist = DL_HIST.lock().unwrap_or_else(|e| e.into_inner());
                 let resample;
                 if let Some((t0, d0)) = *hist {
                     let dt = now.duration_since(t0).as_secs_f32();
@@ -932,7 +936,7 @@ pub fn draw_update_status(a: &mut App, ctx: &Context) {
                             let tmb = format!("{:.1}", *total as f32 / 1_048_576.0);
                             let smb = format!("{:.1}", speed / 1_048_576.0);
                             let eta = left.ceil().to_string();
-                            *DL_LINE.lock().unwrap() = Some(crate::i18n::fill(
+                            *DL_LINE.lock().unwrap_or_else(|e| e.into_inner()) = Some(crate::i18n::fill(
                                 u.upd_dl_line2,
                                 &[&dmb, &tmb, &smb, &eta],
                             ));
@@ -972,23 +976,23 @@ pub fn draw_update_status(a: &mut App, ctx: &Context) {
             }
         }
         crate::update::Stage::Unpack => {
-            *DL_HIST.lock().unwrap() = None;
-            *DL_LINE.lock().unwrap() = None;
+            *DL_HIST.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            *DL_LINE.lock().unwrap_or_else(|e| e.into_inner()) = None;
             (u.upd_unpack.to_string(), None)
         }
         crate::update::Stage::Install => {
-            *DL_HIST.lock().unwrap() = None;
-            *DL_LINE.lock().unwrap() = None;
+            *DL_HIST.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            *DL_LINE.lock().unwrap_or_else(|e| e.into_inner()) = None;
             (u.upd_install.to_string(), None)
         }
         crate::update::Stage::Restart => {
-            *DL_HIST.lock().unwrap() = None;
-            *DL_LINE.lock().unwrap() = None;
+            *DL_HIST.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            *DL_LINE.lock().unwrap_or_else(|e| e.into_inner()) = None;
             (u.upd_restart.to_string(), None)
         }
         crate::update::Stage::Failed(e) => {
-            *DL_HIST.lock().unwrap() = None;
-            *DL_LINE.lock().unwrap() = None;
+            *DL_HIST.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            *DL_LINE.lock().unwrap_or_else(|e| e.into_inner()) = None;
             // The error text can carry a long OS/curl message; the window
             // height is fixed, so cap it before it wraps out of the frame.
             let msg = if e.chars().count() > 64 {
@@ -1003,7 +1007,7 @@ pub fn draw_update_status(a: &mut App, ctx: &Context) {
     // Shown (or blank while the first speed sample is pending) on every
     // frame of the download stage: the label never blinks away.
     let line2 = if matches!(stage, crate::update::Stage::Download(_, _)) {
-        DL_LINE.lock().unwrap().clone().unwrap_or_default()
+        DL_LINE.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_default()
     } else {
         String::new()
     };

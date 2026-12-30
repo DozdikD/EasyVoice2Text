@@ -113,6 +113,11 @@ pub struct App {
     /// True while the current recording was started by a push-to-talk press:
     /// release finishes it even if the PTT checkbox was toggled off mid-hold.
     pub ptt_rec: bool,
+    /// Id of the combo whose hold started the current PTT recording: the
+    /// release must match IT, not the current rec_hotkey.id() — the user
+    /// can change the hotkey mid-hold through the menu, and the release
+    /// event carries the id of the combo that was physically pressed.
+    pub ptt_hold_id: Option<u32>,
     /// True while a hotkey hold started in toggle mode (not PTT): switching
     /// PTT on mid-hold must not turn the release into a stop.
     pub toggle_hold: bool,
@@ -417,6 +422,7 @@ impl App {
             log_hist: Vec::new(),
             log_rx,
             ptt_rec: false,
+            ptt_hold_id: None,
             toggle_hold: false,
             key_rx,
             update_rx,
@@ -1145,10 +1151,13 @@ impl eframe::App for VoiceApp {
             let u = crate::i18n::ui(&self.app.settings.lang);
             log_line(&crate::i18n::fill(u.update_log, &[&tag]));
             // An update is already running (status window up) or the exit
-            // is armed: a late-found tag would only flash the badge/toast
-            // for a frame before the restart swaps the process — and the
-            // new build re-checks anyway.
+            // is armed: the toast would only flash for a frame before the
+            // restart swaps the process — and the new build re-checks
+            // anyway. The badge still gets the tag, though: a release that
+            // lands mid-download should not stay hidden until the next
+            // periodic check (30 min) after the status window closes.
             if self.app.upd_status.is_some() || self.app.quitting {
+                self.app.update = Some(tag);
                 continue;
             }
             if self.app.update.as_deref() != Some(tag.as_str()) {
@@ -1180,7 +1189,13 @@ impl eframe::App for VoiceApp {
         // Global hotkeys (forwarded from the watcher thread, each paired
         // with the PTT snapshot taken at event time).
         while let Ok((ev, ptt)) = self.app.hotkey_rx.try_recv() {
-            if ev.id == self.app.rec_hotkey.id() {
+            // The rec branch also matches the PTT hold's ORIGINAL id: a
+            // hotkey changed mid-hold makes the release carry an id the
+            // current rec_hotkey no longer has, and the hold would never
+            // end on release.
+            if ev.id == self.app.rec_hotkey.id()
+                || self.app.ptt_hold_id == Some(ev.id)
+            {
                 // Voice activation owns the start: the record hotkey (and
                 // with it PTT) goes silent. The widget click still works.
                 // Exception: a hold that began as PTT must still END on
@@ -1192,6 +1207,7 @@ impl eframe::App for VoiceApp {
                             finish_recording();
                         }
                         self.app.ptt_rec = false;
+                        self.app.ptt_hold_id = None;
                         self.app.toggle_hold = false;
                     }
                     continue;
@@ -1208,6 +1224,7 @@ impl eframe::App for VoiceApp {
                                 // guards read ptt_rec to skip the auto-stop
                                 // deadline for this hold.
                                 self.app.ptt_rec = true;
+                                self.app.ptt_hold_id = Some(ev.id);
                                 self.app.toggle_hold = false;
                                 start_recording();
                             }
@@ -1225,6 +1242,7 @@ impl eframe::App for VoiceApp {
                                 finish_recording();
                             }
                             self.app.ptt_rec = false;
+                            self.app.ptt_hold_id = None;
                             self.app.toggle_hold = false;
                         }
                     }
