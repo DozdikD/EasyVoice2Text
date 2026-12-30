@@ -69,6 +69,11 @@ pub fn draw_menu(a: &mut App, ctx: &Context) {
         Some(t0) => {
             let k = (t0.elapsed().as_secs_f32() / 0.3).clamp(0.0, 1.0);
             if k >= 1.0 {
+                // Settle frame: send the exact anchor BEFORE clearing the
+                // flag — the dispatch below checks menu_at.is_some(), so
+                // clearing first skips it, and a frame dropped mid-slide
+                // would leave the residual offset pinned forever.
+                ctx.send_viewport_cmd_to(menu_vp(), ViewportCommand::OuterPosition(pos));
                 a.menu_at = None;
                 1.0
             } else {
@@ -301,6 +306,10 @@ fn menu_body(a: &mut App, ui: &mut egui::Ui, ctx: &Context, close: &mut bool) {
         a.settings.save();
         a.voice_run = 0;
         a.voice_gap = 0;
+        // The pre-roll only refills while listening: switching voice
+        // activation off would otherwise leave a stale buffer that the
+        // next manual/PTT recording prepends (phantom words on start).
+        a.preroll.clear();
         crate::app::log_line(&crate::i18n::fill(
             u.voice_mode_log,
             &[&if a.settings.voice_mode { u.on } else { u.off }],
@@ -330,6 +339,11 @@ fn menu_body(a: &mut App, ui: &mut egui::Ui, ctx: &Context, close: &mut bool) {
     if toggle_row(ui, a.autostop_anim, u.autostop) {
         a.settings.autostop = !a.settings.autostop;
         a.settings.save();
+        // Re-arm (or clear) the silence deadline mid-recording: a stale
+        // deadline armed before the flag was switched off would fire the
+        // instant autostop comes back, stopping the recording although
+        // speech never actually paused.
+        a.rearm_eou_deadline();
         crate::app::log_line(&crate::i18n::fill(
             u.autostop_log,
             &[&if a.settings.autostop { u.on } else { u.off }],
@@ -734,7 +748,11 @@ fn menu_body(a: &mut App, ui: &mut egui::Ui, ctx: &Context, close: &mut bool) {
             set_widget_visible(ctx, false);
             set_log_visible(ctx, false);
             set_hint_visible(ctx, false);
-            crate::ui::bubble::set_bubble_visible(ctx, false);
+            // Guard like every other hide call: commanding a never-shown
+            // viewport would materialise an untitled default state.
+            if crate::win32::glass_window_exists(crate::win32::BUBBLE_TITLE) {
+                crate::ui::bubble::set_bubble_visible(ctx, false);
+            }
         }
     }
     if menu_button(ui, if hide { u.hide_mic } else { u.show_mic }) {

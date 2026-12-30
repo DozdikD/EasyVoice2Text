@@ -729,11 +729,11 @@ pub fn start_hook_thread(app_ptr: AppPtr, tx: mpsc::Sender<(u32, Modifiers)>, ct
             }
             // Confirm a pending tray toggle: the double-click window passed
             // without a DBLCLK, so the click was a single click after all.
-            if TRAY_PEND.load(std::sync::atomic::Ordering::Relaxed)
-                && unsafe { GetTickCount64() } - TRAY_PEND_AT.load(std::sync::atomic::Ordering::Relaxed)
-                    >= unsafe { GetDoubleClickTime() } as u64
+            let pend = TRAY_PEND_AT.load(std::sync::atomic::Ordering::Relaxed);
+            if pend != 0
+                && unsafe { GetTickCount64() } - pend >= unsafe { GetDoubleClickTime() } as u64
             {
-                TRAY_PEND.store(false, std::sync::atomic::Ordering::Relaxed);
+                TRAY_PEND_AT.store(0, std::sync::atomic::Ordering::Relaxed);
                 TRAY_TOGGLE.store(true, std::sync::atomic::Ordering::Relaxed);
                 wake_ui();
             }
@@ -804,11 +804,12 @@ const WM_TRAY: u32 = 0x8001;
 pub static TRAY_TOGGLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// A double-click or right-click also reopens the settings menu.
 pub static TRAY_MENU: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-/// Single-click toggle waiting for the double-click window to expire: a
-/// click only counts once it can no longer turn into a double-click
-/// (shell sends UP, then DBLCLK, then a second UP).
-static TRAY_PEND: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-/// Tick of the pending toggle (ms, GetTickCount64).
+/// Tick of the pending single-click toggle (ms, GetTickCount64; 0 = none):
+/// a click only counts once the double-click window expires without a
+/// DBLCLK (shell sends UP, then DBLCLK, then a second UP). One atomic
+/// instead of a PEND/PEND_AT pair: the pair was never read atomically,
+/// so a third UP inside the window could re-arm the timer against a
+/// stale flag read.
 static TRAY_PEND_AT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 /// Set by DBLCLK, consumed by the SECOND UP of the double-click: that UP
 /// must not arm a stray toggle, and the old time-based guard (TRAY_LAST_DBL)
@@ -830,6 +831,14 @@ unsafe extern "system" fn tray_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
     if msg == WM_TRAY {
         let now = unsafe { GetTickCount64() };
         match lp as u32 {
+            WM_LBUTTONDOWN => {
+                // A fresh press invalidates a stuck TRAY_DBL_CONSUME: if
+                // the UP#2 of a double-click never arrived (menu grabbed
+                // it, slow click), the flag would otherwise swallow the
+                // first single click after the double-click forever —
+                // only an UP ever cleared it.
+                TRAY_DBL_CONSUME.store(false, std::sync::atomic::Ordering::Relaxed);
+            }
             WM_LBUTTONUP => {
                 // Consume the second UP of a double-click: the DBLCLK
                 // already fired the menu gesture. Any other UP arms a
@@ -839,7 +848,6 @@ unsafe extern "system" fn tray_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 // UP#2 from a fresh single click right after a double
                 // and dropped that click.
                 if !TRAY_DBL_CONSUME.swap(false, std::sync::atomic::Ordering::Relaxed) {
-                    TRAY_PEND.store(true, std::sync::atomic::Ordering::Relaxed);
                     TRAY_PEND_AT.store(now, std::sync::atomic::Ordering::Relaxed);
                 }
             }
@@ -847,13 +855,13 @@ unsafe extern "system" fn tray_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 // Settings gesture only: a toggle here would hide the widget
                 // right after the menu-reveal un-hid it (and vice versa).
                 TRAY_DBL_CONSUME.store(true, std::sync::atomic::Ordering::Relaxed);
-                TRAY_PEND.store(false, std::sync::atomic::Ordering::Relaxed);
+                TRAY_PEND_AT.store(0, std::sync::atomic::Ordering::Relaxed);
                 TRAY_MENU.store(true, std::sync::atomic::Ordering::Relaxed);
             }
             // The right click opens the menu; cancel a pending single-click
             // toggle, or one gesture would fire both actions.
             WM_RBUTTONUP => {
-                TRAY_PEND.store(false, std::sync::atomic::Ordering::Relaxed);
+                TRAY_PEND_AT.store(0, std::sync::atomic::Ordering::Relaxed);
                 TRAY_MENU.store(true, std::sync::atomic::Ordering::Relaxed);
             }
             _ => {}

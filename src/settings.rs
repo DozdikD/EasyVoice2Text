@@ -211,7 +211,10 @@ impl Settings {
                 }
                 "grace_choice" => {
                     if let Ok(i) = v.parse::<u8>() {
-                        s.grace_choice = i;
+                        // Clamp to the menu's preset range: a hand-edited
+                        // 200 would persist forever and (via the >3 guard
+                        // in the grace fallback) block self-healing.
+                        s.grace_choice = i.min(3);
                         choice_saved = true;
                     }
                 }
@@ -331,7 +334,12 @@ impl Settings {
             self.voice_mode,
             self.max_rec_secs,
         );
-        if let Err(e) = std::fs::write(&p, body) {
+        // Atomic save: write a temp file, then rename over the target.
+        // A plain fs::write truncates first — a crash/power loss mid-write
+        // would leave a half-written ini and silently lose the tail keys.
+        let tmp = p.with_extension("tmp");
+        let r = std::fs::write(&tmp, &body).and_then(|_| std::fs::rename(&tmp, &p));
+        if let Err(e) = r {
             // eprintln goes nowhere under the windows subsystem; the log
             // window is the only place a save failure can surface.
             crate::app::log_line(&format!("settings save failed: {e}"));

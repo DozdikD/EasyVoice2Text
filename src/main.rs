@@ -141,6 +141,11 @@ fn main() {
             let mut boxed = Box::new(va);
             // Register the boxed App in the thread-local (stable address).
             app::APP.with(|c| c.set(&mut boxed.app));
+            // Seed the synchronized language mirror (the update thread
+            // reads it instead of racing `settings.lang` through the raw
+            // App pointer).
+            *app::LANG_MIRROR.lock().unwrap_or_else(|e| e.into_inner()) =
+                boxed.app.settings.lang.clone();
             // Start with the right theme; logic() keeps it in sync afterwards.
             theme::apply_theme(&cc.egui_ctx, app::app().theme_light);
             style_widget_window(app::app().theme_light);
@@ -175,10 +180,12 @@ fn main() {
                 let ctx = cc.egui_ctx.clone();
                 // The update thread reads the CURRENT language per check:
                 // the menu can switch it mid-run, and a launch-time copy
-                // would keep the check logs in the stale language. APP is
-                // thread-local, so like the hook thread it publishes the
-                // App pointer into its own slot first (the boxed App lives
-                // for the whole process — the raw pointer stays valid).
+                // would keep the check logs in the stale language. The
+                // language comes from LANG_MIRROR (select_lang keeps it in
+                // sync); APP is thread-local, so like the hook thread it
+                // publishes the App pointer into its own slot first (the
+                // boxed App lives for the whole process — the raw pointer
+                // stays valid).
                 let app_raw = win32::AppPtr(&mut boxed.app);
                 std::thread::spawn(move || {
                     app::APP.with(|c| c.set(app_raw.get()));
@@ -190,9 +197,12 @@ fn main() {
                             CHECK_EVERY_SECS
                         }));
                         first = false;
-                        let lang = app::APP.with(|c| unsafe {
-                            (*c.get()).settings.lang.clone()
-                        });
+                        // The mirror, not `settings.lang`: the UI thread
+                        // rewrites that String in select_lang, and a
+                        // concurrent clone through the raw App pointer
+                        // would be a data race.
+                        let lang =
+                            app::LANG_MIRROR.lock().unwrap_or_else(|e| e.into_inner()).clone();
                         crate::update::spawn_check(lang);
                         // The check worker reports through the channel; nudge
                         // the UI so the toast appears without waiting a frame.

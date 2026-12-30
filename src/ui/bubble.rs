@@ -110,14 +110,24 @@ pub fn draw_bubble(a: &mut App, ctx: &Context) {
             a.welcome_h = size.y;
         }
         row_w = size.x;
-        a.bubble_h = (a.welcome_h + 36.0).clamp(44.0, MAX_H);
+        // No MAX_H cap here: a long name + long greeting can measure
+        // taller than the card, and the welcome branch has no scroll
+        // area — clamping would clip the bottom lines with no way to
+        // reach them. The fit_height call below still bounds the window.
+        a.bubble_h = (a.welcome_h + 36.0).max(44.0);
     }
     // Anchor next to the widget window. (Built AFTER the welcome
     // measurement above: the welcome block updates a.bubble_h, and a
     // viewport built before that would be born at the stale height.)
     let wr = widget_rect(ctx);
     let sr = screen_rect_pt(ctx, bubble_vp());
-    let h = a.bubble_h.clamp(44.0, MAX_H);
+    // The welcome height may exceed MAX_H (see above); the screen-rect
+    // clamp below keeps the window on-screen regardless.
+    let h = if welcome {
+        a.bubble_h.max(44.0)
+    } else {
+        a.bubble_h.clamp(44.0, MAX_H)
+    };
     // Prefer above the widget; flip below when the screen edge is hit.
     let y = if wr.min.y - h - 10.0 >= sr.min.y + 8.0 {
         wr.min.y - h - 10.0
@@ -270,6 +280,13 @@ pub fn draw_bubble(a: &mut App, ctx: &Context) {
     // change (hysteresis) so the surface never lags the window and leaves
     // a bare strip at the bottom.
     if let Some(bottom) = measured {
-        a.bubble_h = fit_height(a.bubble_h, bottom, 24.0, 44.0, MAX_H, 6.0);
+        // The welcome branch may exceed MAX_H (no scroll area there);
+        // its height formula already bounds it to the measured text.
+        let max_h = if welcome {
+            (a.welcome_h + 36.0).max(MAX_H)
+        } else {
+            MAX_H
+        };
+        a.bubble_h = fit_height(a.bubble_h, bottom, 24.0, 44.0, max_h, 6.0);
     }
 }

@@ -33,6 +33,11 @@ static LOG_TX: std::sync::Mutex<Option<mpsc::Sender<String>>> = std::sync::Mutex
 /// carries a snapshot taken AT EVENT TIME, so toggling PTT in the menu
 /// between press and release cannot mismatch the events.
 pub static PTT: AtomicBool = AtomicBool::new(false);
+/// Synchronized mirror of `settings.lang` for threads that read the
+/// language without borrowing App (the update-check loop): the UI
+/// thread rewrites that String in `select_lang`, and a concurrent
+/// read through the raw App pointer would be a data race.
+pub static LANG_MIRROR: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
 /// How long the captured hotkey combo stays visible on the widget, ms.
 const PREVIEW_MS: u64 = 1500;
 /// Voice activation: speech must accumulate this many above-gate samples
@@ -311,8 +316,21 @@ impl App {
             log_line(&format!("model pack: {}", pack.display()));
         }
         self.settings.lang = code.to_string();
+        *LANG_MIRROR.lock().unwrap_or_else(|e| e.into_inner()) = self.settings.lang.clone();
         self.settings.save();
         Ok(())
+    }
+
+    /// Re-arm (or clear) the silence deadline from the outside — the menu's
+    /// autostop toggle: a stale deadline armed before the flag was
+    /// switched off would fire the instant autostop comes back, stopping
+    /// the recording although speech never actually paused.
+    pub fn rearm_eou_deadline(&mut self) {
+        self.eou_deadline = if self.settings.autostop {
+            Some(Instant::now() + Duration::from_millis(self.settings.grace_ms))
+        } else {
+            None
+        };
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1367,7 +1385,14 @@ impl eframe::App for VoiceApp {
                 .is_some_and(|t| std::time::Instant::now() < t)
             || ((self.app.rec_fade > 0.02) != (self.app.mode() == Mode::Recording))
             || (self.app.settings.hint_enabled && !self.app.hint_done)
-            || self.app.upd_status.is_some()
+            // A failed status window is static text: the 16 ms cadence
+            // would burn CPU on an animation that never plays. The
+            // running stages (download progress) still need it.
+            || self
+                .app
+                .upd_status
+                .as_ref()
+                .is_some_and(|s| !matches!(s, crate::update::Stage::Failed(_)))
             || self
                 .app
                 .update_toast_until

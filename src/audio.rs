@@ -36,7 +36,9 @@ fn to_16k_mono(data: &[f32], src: u32, ch: u16, tail: &mut (Vec<f32>, f64)) -> V
     let mono: Vec<f32> = if ch <= 1 {
         data.to_vec()
     } else {
-        data.chunks(ch as usize)
+        // max(1): chunks(0) panics; a zero-channel device config would
+        // otherwise take the whole downmix path with it.
+        data.chunks(ch.max(1) as usize)
             .map(|f| f.iter().sum::<f32>() / f.len() as f32)
             .collect()
     };
@@ -153,13 +155,18 @@ pub fn open_mic() {
         }
         if let Some((stream, rate)) = opened {
             let t2 = std::time::Instant::now();
+            // Drop the old stream BEFORE starting the new one: both
+            // callbacks feed the same channel, and playing them for a
+            // moment side by side doubled (merged) the audio tail
+            // around a device switch. On a failed play the old stream
+            // goes back.
+            let prev = a.stream.take();
             match stream.play() {
                 Ok(()) => {
                     eprintln!("play: {:?}", t2.elapsed());
                     let t3 = std::time::Instant::now();
-                    if let Some(old) = a.stream.replace(stream) {
-                        drop(old);
-                    }
+                    a.stream = Some(stream);
+                    drop(prev);
                     eprintln!(
                         "drop old: {:?} (total {:?})",
                         t3.elapsed(),
@@ -168,7 +175,10 @@ pub fn open_mic() {
                     log_line(&crate::i18n::fill(u.mic_open, &[&name, &rate]));
                     return;
                 }
-                Err(e) => last_err = format!("{name}: play failed: {e}"),
+                Err(e) => {
+                    a.stream = prev;
+                    last_err = format!("{name}: play failed: {e}");
+                }
             }
         }
     }

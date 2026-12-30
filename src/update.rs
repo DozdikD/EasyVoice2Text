@@ -65,7 +65,8 @@ fn curl(args: &[&str]) -> Option<String> {
 
 /// "vX.Y.Z" (the v is optional) into a comparable tuple; None on junk.
 fn ver(s: &str) -> Option<(u32, u32, u32)> {
-    let mut p = s.trim().trim_start_matches('v').split('.');
+    // Both cases: a tag written "V1.2.0" must not fail the whole check.
+    let mut p = s.trim().trim_start_matches(['v', 'V']).split('.');
     let a = p.next()?.trim().parse().ok()?;
     let b = p.next()?.trim().parse().ok()?;
     // A two-component tag ("v1.6") reads as .0: failing the whole check
@@ -110,21 +111,25 @@ fn json_str(body: &str, key: &str) -> Option<String> {
             }
             if j < bytes.len() && bytes[j] == b'"' {
                 let mut k = j + 1;
-                let mut out = String::new();
+                // Collect BYTES, not chars: `ch as char` per byte would
+                // split every multi-byte UTF-8 value (a Cyrillic tag, a
+                // url with non-ASCII) into Latin-1 mojibake. Unescape at
+                // the byte level, decode once at the end.
+                let mut out: Vec<u8> = Vec::new();
                 let mut e = false;
                 while k < bytes.len() {
                     let ch = bytes[k];
                     if e {
                         // Only \" and \\ occur in tags/urls; anything
                         // else passes through as-is.
-                        out.push(if ch == b'\\' { '\\' } else { ch as char });
+                        out.push(if ch == b'\\' { b'\\' } else { ch });
                         e = false;
                     } else if ch == b'\\' {
                         e = true;
                     } else if ch == b'"' {
-                        return Some(out);
+                        return Some(String::from_utf8_lossy(&out).into_owned());
                     } else {
-                        out.push(ch as char);
+                        out.push(ch);
                     }
                     k += 1;
                 }
@@ -371,7 +376,11 @@ pub fn apply(_tag: &str, lang: &str) -> Result<(), String> {
             // in place; count the misses so the log can say so.
             let mut missed = 0usize;
             for e in rd.flatten() {
-                if std::fs::copy(e.path(), dst.join(e.file_name())).is_err() {
+                let p = e.path();
+                // Directories are not files to copy (the models tree is
+                // flat today): counting a copy failure on them would
+                // report phantom "missed" files.
+                if p.is_file() && std::fs::copy(&p, dst.join(e.file_name())).is_err() {
                     missed += 1;
                 }
             }
