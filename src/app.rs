@@ -20,8 +20,6 @@ use crate::theme;
 use crate::ui;
 use crate::win32::*;
 
-/// Upper bound on a single recording.
-const MAX_RECORD_SECS: f64 = 90.0;
 /// Fixed hotkey that toggles the debug log window.
 const LOG_HOTKEY_STR: &str = "ctrl+shift+KeyD";
 /// Repaint interval for the recording pulse, ms.
@@ -170,6 +168,8 @@ pub struct App {
     /// Animated segment indices of the segmented controls (pause, theme).
     pub seg_grace_anim: f32,
     pub seg_theme_anim: f32,
+    /// Animated segment index of the recording length cap.
+    pub seg_cap_anim: f32,
     /// Startup welcome toast clock: set at launch (when the widget is
     /// visible); None once shown/expired or cancelled by recording.
     pub welcome_at: Option<Instant>,
@@ -363,6 +363,7 @@ impl App {
             sounds_anim: if settings.sounds { 1.0 } else { 0.0 },
             voice_anim: if settings.voice_mode { 1.0 } else { 0.0 },
             seg_grace_anim: grace_choice as f32,
+            seg_cap_anim: crate::settings::cap_choice_idx(settings.max_rec_secs) as f32,
             seg_theme_anim: match settings.theme {
                 None => 0.0,
                 Some(true) => 1.0,
@@ -1036,10 +1037,17 @@ impl eframe::App for VoiceApp {
                     .app
                     .eou_deadline
                     .is_some_and(|d| Instant::now() >= d);
-            let cap = self
-                .app
-                .started_at
-                .is_some_and(|t| t.elapsed().as_secs_f64() > MAX_RECORD_SECS);
+            // The cap only guards the "talk forever" scenario (voice
+            // activation on, auto-stop off) — the same case the menu shows
+            // the length control for; elsewhere the recording always ends
+            // by hotkey or silence.
+            let cap = self.app.settings.voice_mode
+                && !self.app.settings.autostop
+                && self.app.settings.max_rec_secs > 0
+                && self
+                    .app
+                    .started_at
+                    .is_some_and(|t| t.elapsed().as_secs_f64() > self.app.settings.max_rec_secs as f64);
             if auto_stop || cap {
                 finish_recording();
             }

@@ -7,7 +7,7 @@ use egui::{Color32, Context, Pos2, Vec2, ViewportBuilder, ViewportCommand};
 
 use crate::app::{start_capture, App};
 use crate::audio;
-use crate::settings::{GRACE_CHOICES_MS, CUSTOM_GRACE_SECS};
+use crate::settings::{CAP_CHOICES_SECS, GRACE_CHOICES_MS, CUSTOM_GRACE_SECS};
 use crate::ui::shared::*;
 use crate::win32::MENU_TITLE;
 
@@ -346,6 +346,32 @@ fn menu_body(a: &mut App, ui: &mut egui::Ui, ctx: &Context, close: &mut bool) {
             u.sounds_log,
             &[&if a.settings.sounds { u.on } else { u.off }],
         ));
+    }
+    // --- Recording length cap ---
+    // Only relevant for the "talk forever" scenario: voice activation is on
+    // and the auto-stop silence does not end the recording, so the only
+    // thing that could cut it off is the length cap. With hotkey/PTT (or
+    // auto-stop) the cap row would just be noise.
+    if a.settings.voice_mode && !a.settings.autostop {
+        ui.add_space(6.0);
+        menu_section(ui, u.sec_cap);
+        let mut cap_labels: Vec<String> = CAP_CHOICES_SECS
+            .iter()
+            .map(|s| crate::i18n::fill(u.sec_min, &[s]))
+            .collect();
+        cap_labels.push(u.cap_inf.to_string());
+        let cap_idx = crate::settings::cap_choice_idx(a.settings.max_rec_secs);
+        a.seg_cap_anim = step_switch_anim(a.seg_cap_anim, cap_idx as f32, ctx);
+        if let Some(i) = segment_row(ui, &cap_labels, a.seg_cap_anim)
+            && i != cap_idx
+        {
+            a.settings.max_rec_secs = if i < CAP_CHOICES_SECS.len() {
+                CAP_CHOICES_SECS[i]
+            } else {
+                0
+            };
+            a.settings.save();
+        }
     }
     // --- Auto-stop pause (segmented control + custom seconds) ---
     ui.add_space(6.0);

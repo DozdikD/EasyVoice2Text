@@ -11,6 +11,30 @@ pub const GRACE_CHOICES_MS: [u64; 3] = [5000, 7000, 10000];
 pub const CUSTOM_GRACE_DEFAULT_MS: u64 = 15000;
 /// Bounds of the custom pause, in whole seconds.
 pub const CUSTOM_GRACE_SECS: std::ops::RangeInclusive<u64> = 1..=60;
+/// Presets of the recording length cap (seconds); 0 in settings means no cap.
+pub const CAP_CHOICES_SECS: [u32; 4] = [60, 180, 300, 600];
+/// Starting value of the recording length cap (a preset, so the menu's
+/// segment selection always matches the effective cap).
+pub const CAP_DEFAULT_SECS: u32 = 180;
+
+/// Index of the preset segment representing `v` (CAP_CHOICES_SECS.len() =
+/// unlimited); an off-preset hand-edited value snaps to the nearest preset.
+pub fn cap_choice_idx(v: u32) -> usize {
+    if v == 0 {
+        return CAP_CHOICES_SECS.len();
+    }
+    CAP_CHOICES_SECS
+        .iter()
+        .position(|p| *p == v)
+        .unwrap_or_else(|| {
+            CAP_CHOICES_SECS
+                .iter()
+                .enumerate()
+                .min_by_key(|(_, p)| p.abs_diff(v))
+                .map(|(i, _)| i)
+                .unwrap_or(0)
+        })
+}
 
 #[derive(Clone)]
 pub struct Settings {
@@ -46,6 +70,10 @@ pub struct Settings {
     /// heard (RMS above level_gate for VOICE_HOLD_MS). While on, the record
     /// hotkey and PTT are muted; the widget click stays as the manual reserve.
     pub voice_mode: bool,
+    /// Recording length cap in seconds (0 = no cap). The menu offers presets
+    /// (CAP_CHOICES_SECS) plus unlimited; a hand-edited value snaps to the
+    /// nearest preset in the UI.
+    pub max_rec_secs: u32,
 }
 
 impl Default for Settings {
@@ -68,6 +96,7 @@ impl Default for Settings {
             hint_enabled: true,
             autostart: false,
             voice_mode: false,
+            max_rec_secs: CAP_DEFAULT_SECS,
         }
     }
 }
@@ -164,6 +193,11 @@ impl Settings {
                 "hint_enabled" => s.hint_enabled = v == "true" || v == "1",
                 "autostart" => s.autostart = v == "true" || v == "1",
                 "voice_mode" => s.voice_mode = v == "true" || v == "1",
+                "max_rec_secs" => {
+                    if let Ok(v) = v.parse::<u32>() {
+                        s.max_rec_secs = v;
+                    }
+                }
                 _ => {}
             }
         }
@@ -211,7 +245,7 @@ impl Settings {
             let _ = std::fs::create_dir_all(dir);
         }
         let body = format!(
-            "hotkey={}\nptt={}\nautostop={}\nsounds={}\ngrace_ms={}\ncustom_grace_ms={}\nlang={}\nmic={}\nmic_sens={}\noverlay_x={}\noverlay_y={}\noverlay_visible={}\nlog_visible={}\ntheme={}\nhint_enabled={}\nautostart={}\nvoice_mode={}\n",
+            "hotkey={}\nptt={}\nautostop={}\nsounds={}\ngrace_ms={}\ncustom_grace_ms={}\nlang={}\nmic={}\nmic_sens={}\noverlay_x={}\noverlay_y={}\noverlay_visible={}\nlog_visible={}\ntheme={}\nhint_enabled={}\nautostart={}\nvoice_mode={}\nmax_rec_secs={}\n",
             self.hotkey,
             self.ptt,
             self.autostop,
@@ -233,6 +267,7 @@ impl Settings {
             self.hint_enabled,
             self.autostart,
             self.voice_mode,
+            self.max_rec_secs,
         );
         if let Err(e) = std::fs::write(&p, body) {
             eprintln!("settings save failed: {e}");
