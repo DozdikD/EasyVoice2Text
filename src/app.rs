@@ -218,10 +218,10 @@ pub struct App {
     pub menu_open: bool,
     /// Open-animation clock for the settings menu (None = settled).
     pub menu_at: Option<Instant>,
-    /// Menu window anchor captured once per open, for the slide-in.
-    pub menu_base: Option<egui::Pos2>,
-    /// Frames to wait before capturing the menu anchor.
-    pub menu_arm: i32,
+    /// Content of the settings menu measured at least once for the current
+    /// window generation: the window stays hidden until then, so the first
+    /// visible frame already sits at the real measured anchor (see ui::menu).
+    pub menu_ready: bool,
     /// Theme+HWND a glass window was last styled with; avoids the per-frame
     /// DWM churn that flickered the acrylic backdrop.
     pub menu_styled: Option<(bool, usize)>,
@@ -420,8 +420,7 @@ impl App {
             menu_absorb: false,
             menu_open: false,
             menu_at: None,
-            menu_base: None,
-            menu_arm: 1,
+            menu_ready: false,
             menu_styled: None,
             log_styled: None,
             bubble_styled: None,
@@ -799,8 +798,7 @@ impl eframe::App for VoiceApp {
             // Re-scan models/ so a pack dropped while the app runs shows up.
             crate::asr::refresh_packs();
             self.app.menu_at = Some(Instant::now());
-            self.app.menu_base = None;
-            self.app.menu_arm = 1;
+            self.app.menu_ready = false;
         }
         if TRAY_TOGGLE.swap(false, Ordering::Relaxed) {
             self.app.settings.overlay_visible = !self.app.settings.overlay_visible;
@@ -826,7 +824,7 @@ impl eframe::App for VoiceApp {
                 // tray must not bring an open menu back.
                 self.app.menu_open = false;
                 self.app.menu_at = None;
-                self.app.menu_base = None;
+                self.app.menu_ready = false;
             }
             // Apply right here: a hidden root window may render no frames,
             // so the ui()-side visibility sync would never run.
@@ -898,7 +896,7 @@ impl eframe::App for VoiceApp {
                 // with the widget.
                 self.app.menu_open = false;
                 self.app.menu_at = None;
-                self.app.menu_base = None;
+                self.app.menu_ready = false;
             }
             // The console follows the hide/show setting, not the recording
             // exception: collapsing to the tray hides it, restoring brings
@@ -914,7 +912,7 @@ impl eframe::App for VoiceApp {
             self.app.settings.save();
             self.app.menu_open = false;
             self.app.menu_at = None;
-            self.app.menu_base = None;
+            self.app.menu_ready = false;
         }
 
         // Adapt the egui visuals (menu, popups) to the Windows theme; the

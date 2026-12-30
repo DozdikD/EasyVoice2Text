@@ -34,6 +34,23 @@ use theme::install_fonts;
 use ui::shared::widget_options;
 use win32::{set_dpi_awareness, style_widget_window};
 
+/// Minimal stderr logger for `EV2T_LOG=1`: eframe and egui log the window
+/// lifecycle (viewport/window creation, recreation, removal) at `debug`
+/// level; under the windows subsystem those lines vanish without one.
+struct StderrLog;
+
+impl log::Log for StderrLog {
+    fn enabled(&self, metadata: &log::Metadata) -> bool {
+        metadata.level() <= log::Level::Debug
+    }
+    fn log(&self, record: &log::Record) {
+        if self.enabled(record.metadata()) {
+            eprintln!("[{}] {}", record.level(), record.args());
+        }
+    }
+    fn flush(&self) {}
+}
+
 fn main() {
     // The self-test bypasses the single-instance guard: it opens no window
     // and must run even while the app is already up (otherwise it would
@@ -44,6 +61,13 @@ fn main() {
         return;
     }
     set_dpi_awareness();
+
+    if std::env::var_os("EV2T_LOG").is_some() {
+        let _ = log::set_boxed_logger(Box::new(StderrLog));
+        log::set_max_level(log::LevelFilter::Debug);
+    }
+
+
 
     let settings = Settings::load();
     // Models come after settings: the saved language picks the model pack

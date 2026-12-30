@@ -35,17 +35,26 @@ pub fn set_widget_visible(ctx: &Context, on: bool) {
 /// Show or hide the debug console together with the widget: collapsing to
 /// the tray hides both windows at once.
 pub fn set_log_visible(ctx: &Context, on: bool) {
-    ctx.send_viewport_cmd_to(crate::ui::log::log_vp(), ViewportCommand::Visible(on));
+    // Only while the console window exists: a command to a never-shown
+    // viewport materialises a default (untitled) viewport state, and the
+    // menu's nested immediate pass emits it as a brief titleless window.
+    if crate::win32::glass_window_exists(crate::win32::LOG_TITLE) {
+        ctx.send_viewport_cmd_to(crate::ui::log::log_vp(), ViewportCommand::Visible(on));
+    }
 }
 
 /// Show or hide the first-run hint together with the widget: it is drawn
 /// from the root pass, so collapsing to the tray would otherwise leave it
 /// floating on screen with no way to dismiss it.
 pub fn set_hint_visible(ctx: &Context, on: bool) {
-    ctx.send_viewport_cmd_to(
-        egui::ViewportId::from_hash_of("v2t_hint"),
-        ViewportCommand::Visible(on),
-    );
+    // Same guard as set_log_visible: never materialise an untitled state
+    // for a hint window that was never shown.
+    if crate::win32::glass_window_exists("v2t_hint") {
+        ctx.send_viewport_cmd_to(
+            egui::ViewportId::from_hash_of("v2t_hint"),
+            ViewportCommand::Visible(on),
+        );
+    }
 }
 
 /// Move the widget window so its center lands at (x, y) in screen points.

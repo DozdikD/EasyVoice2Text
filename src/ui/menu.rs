@@ -55,13 +55,15 @@ pub fn draw_menu(a: &mut App, ctx: &Context) {
     // Open animation (~300 ms): the window slides in from a lower-right
     // offset to its anchor. No alpha fade — the window keeps its settled
     // translucency (252) from the very first frame instead of flashing
-    // opaque and settling.
+    // opaque and settling. Driven by the freshly computed anchor every
+    // frame (not a base captured at open): the window is born hidden at
+    // the stale initial height, so a captured base would freeze the wrong
+    // anchor for the whole slide.
     let e = match a.menu_at {
         Some(t0) => {
             let k = (t0.elapsed().as_secs_f32() / 0.3).clamp(0.0, 1.0);
             if k >= 1.0 {
                 a.menu_at = None;
-                a.menu_base = None;
                 1.0
             } else {
                 k * k * (3.0 - 2.0 * k)
@@ -69,38 +71,13 @@ pub fn draw_menu(a: &mut App, ctx: &Context) {
         }
         None => 1.0,
     };
-    // Drive the MENU viewport (not the root/widget one): reading its
-    // outer_rect and issuing OuterPosition against `ctx` directly would
-    // move the widget window instead — the menu would pop in without
-    // animation while the widget jiggled.
-    if a.menu_at.is_some()
-        && let Some(outer) = ctx.input_for(menu_vp(), |i| i.viewport().outer_rect)
-    {
-        if a.menu_base.is_none() {
-            if a.menu_arm > 0 {
-                a.menu_arm -= 1;
-            } else {
-                a.menu_base = Some(outer.min);
-            }
-        }
-        if let Some(base) = a.menu_base {
-            // The content measures taller than the anchor-time height while
-            // the animation runs (fit_height grows the window downward from
-            // a sticky top): keep the bottom edge on screen by shifting the
-            // target up with the measured height.
-            let sr = screen_rect_pt(ctx);
-            let y = base
-                .y
-                .min((sr.max.y - a.menu_h - 8.0).max(sr.min.y + 8.0))
-                .max(sr.min.y + 8.0);
-            ctx.send_viewport_cmd_to(
-                menu_vp(),
-                ViewportCommand::OuterPosition(egui::pos2(
-                    base.x + 24.0 * (1.0 - e),
-                    y + 18.0 * (1.0 - e),
-                )),
-            );
-        }
+    // Drive the MENU viewport (not the root/widget one): issuing
+    // OuterPosition against `ctx` directly would move the widget window
+    // instead — the menu would pop in without animation while the widget
+    // jiggled.
+    if a.menu_at.is_some() {
+        let off = Vec2::new(24.0, 18.0) * (1.0 - e);
+        ctx.send_viewport_cmd_to(menu_vp(), ViewportCommand::OuterPosition(pos + off));
     }
     let (fill, stroke) = glass_tint(a.theme_light);
     // Menu density: one fixed tint alpha for both themes so their
@@ -112,10 +89,14 @@ pub fn draw_menu(a: &mut App, ctx: &Context) {
     // theme. Restyle only on creation / theme flip: per-frame DWM churn
     // flickered the backdrop on the light theme.
     crate::win32::style_glass_once(MENU_TITLE, a.theme_light, 252, &mut a.menu_styled);
-    // Keep the window hidden until its DWM chrome + alpha are applied, so
-    // the first presented frame is already the settled translucent look —
-    // no opaque flash before the translucency kicks in.
-    let styled_now = a.menu_styled.is_some() && crate::win32::find_window(MENU_TITLE) != 0;
+    // Keep the window hidden until its DWM chrome + alpha are applied AND
+    // the content has been measured once (menu_ready), so the first
+    // presented frame is already the settled translucent look at the real
+    // measured anchor: no opaque flash, no stale-height window clipped at
+    // the wrong y, no native caption frame before the slide-in starts.
+    let styled_now = a.menu_styled.is_some()
+        && crate::win32::find_window(MENU_TITLE) != 0
+        && a.menu_ready;
     builder = builder.with_visible(styled_now);
 
     let mut close = false;
@@ -169,11 +150,14 @@ pub fn draw_menu(a: &mut App, ctx: &Context) {
     // one (a changed builder inner_size is applied by eframe as a command).
     if let Some(bottom) = measured {
         a.menu_h = fit_height(a.menu_h, bottom, 18.0, 240.0, 1000.0, 1.5);
+        // The anchor height is real now: the visibility gate above lets the
+        // window show from the next frame on.
+        a.menu_ready = true;
     }
     if close {
         a.menu_open = false;
         a.menu_at = None;
-        a.menu_base = None;
+        a.menu_ready = false;
         // Drop the style cache: a recreated window may reuse the same HWND
         // value, and the early-return would skip LWA_ALPHA/DWM/NCCALCSIZE.
         a.menu_styled = None;
@@ -724,7 +708,7 @@ fn menu_body(a: &mut App, ui: &mut egui::Ui, ctx: &Context, close: &mut bool) {
             // other window, leaving only the status bubble.
             a.menu_open = false;
             a.menu_at = None;
-            a.menu_base = None;
+            a.menu_ready = false;
             set_widget_visible(ctx, false);
             set_log_visible(ctx, false);
             set_hint_visible(ctx, false);

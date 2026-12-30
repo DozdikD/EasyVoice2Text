@@ -516,8 +516,7 @@ pub fn draw_widget(a: &mut App, ctx: &Context, ui: &mut egui::Ui) {
             // Re-scan models/ so a pack dropped while the app runs shows up.
             crate::asr::refresh_packs();
             a.menu_at = Some(std::time::Instant::now());
-            a.menu_base = None;
-            a.menu_arm = 1;
+            a.menu_ready = false;
         }
         // Idle widget renders no frames; without a repaint the menu
         // viewport would never appear.
