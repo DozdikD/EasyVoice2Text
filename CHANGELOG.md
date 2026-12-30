@@ -2,6 +2,22 @@
 
 All notable changes to this project, tagged in git (`vX.Y.Z`).
 
+## [1.5.5] - 2026-12-31
+
+- **Window-lifecycle fixes** (first-open flash hunt):
+  - the settings menu no longer spawns a titleless "egui window" for a
+    moment on its first reveal: a visibility command to a never-shown
+    viewport materialised a default untitled state that the menu's nested
+    immediate pass emitted as a native window;
+  - the menu reveal is gated on the styled window existing and the
+    content measured once, and the slide-in animates from a freshly
+    computed anchor every frame instead of one captured at open;
+  - the same untitled-state guard covers the console, hint, menu and
+    update-toast visibility helpers, which also kills the per-frame
+    viewport churn;
+  - `EV2T_LOG=1` installs a stderr logger so eframe/egui window
+    lifecycle lines are capturable under the windows subsystem.
+
 ## [1.5.4] - 2026-12-31
 
 - **Minor bug fixes** (third audit pass):
