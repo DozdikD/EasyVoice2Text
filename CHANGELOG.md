@@ -2,6 +2,32 @@
 
 All notable changes to this project, tagged in git (`vX.Y.Z`).
 
+## [1.5.4] - 2026-12-31
+
+- **Minor bug fixes** (third audit pass):
+  - push-to-talk no longer ends on a mid-hold pause: recognized words
+    pushed the autostop silence deadline even while the key was held;
+  - a legacy saved pause of 7 s (old preset) is adopted into the custom
+    segment instead of showing the stale custom default beside it;
+  - the update toast and the update status window animate at frame rate
+    instead of the idle 1 Hz repaint cadence;
+  - restoring the widget from the tray no longer force-opens the console
+    when it had been closed with X;
+  - Esc persists the mic sensitivity slider when the menu closes mid-drag
+    (the drag-release save never fires on a pruned viewport);
+  - the settings menu survives trimmed Windows builds that ship only the
+    variable Segoe UI face: font families fall back to a loaded key
+    instead of panicking inside epaint;
+  - the model-pack cache locks are poison-tolerant like the rest;
+  - the debug console flips to the right side of the widget without
+    leaving the screen; the mic sensitivity slider guards a too-narrow
+    row (long localization) against NaN and an inverted hit rect;
+  - the live-transcription bubble hides under the update status window;
+  - a right-click no longer cancels the widget spawn animation;
+  - eframe start-up failures surface in a message box instead of a
+    silent panic under the windows subsystem; double space fixed in the
+    RU/EN hotkey labels.
+
 ## [1.5.3] - 2026-12-30
 
 - **Pause presets**: the autostop silence choices are now 2 / 5 / 10 s
