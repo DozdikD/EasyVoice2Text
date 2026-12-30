@@ -2,6 +2,21 @@
 
 All notable changes to this project, tagged in git (`vX.Y.Z`).
 
+## [1.5.0] - 2026-12-30
+
+- **Auto-update**: ~2 s after launch a worker thread asks the GitHub
+  releases API (curl.exe) for the newest version. A newer release shows a
+  clickable toast under the widget («🆕 vX.Y.Z — нажми, чтобы обновить»,
+  30 s, yields to the welcome toast) and a green «новая версия» badge on
+  the new **Update** button in the menu (Window section). Clicking either
+  downloads the release zip, unpacks it (tar.exe), swaps the exe in place
+  (the old one is kept as `*.old`), refreshes `models\` and relaunches the
+  new build. With no update known the button runs a manual check and logs
+  «Уже последняя версия».
+- **No console flash**: every curl/tar/cmd child now carries
+  CREATE_NO_WINDOW — the windows-subsystem app no longer flashes a console
+  window for a second at launch.
+
 ## [1.4.0] - 2026-12-30
 
 - **Voice activation** («Активация голосом»): a recording starts by itself
