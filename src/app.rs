@@ -126,6 +126,14 @@ pub struct App {
     buf: Vec<f32>,
     acc: Vec<Word>,
     eou_deadline: Option<Instant>,
+    /// Last moment the mic level was above the voice gate. Word/Eou pushes
+    /// count the grace from here (not from the event arrival): delayed
+    /// ASR events would otherwise stretch the pause past the user's grace.
+    /// Also logged on auto-stop together with `arm_src`.
+    last_loud: Option<Instant>,
+    /// Which event armed the deadline last ("level"/"words"/"eou"); logged
+    /// on auto-stop.
+    arm_src: &'static str,
     started_at: Option<Instant>,
     /// Voice-activation trigger: rolling pre-roll of idle chunks (so the
     /// first word is not clipped when speech starts the recording), the
@@ -366,6 +374,8 @@ impl App {
             buf: Vec::new(),
             acc: Vec::new(),
             eou_deadline: None,
+            last_loud: None,
+            arm_src: "level",
             started_at: None,
             preroll: Vec::new(),
             voice_run: 0,
@@ -634,6 +644,9 @@ pub fn start_recording() {
     } else {
         None
     };
+    // Fresh per recording: a stale last-loud from a previous one would
+    // drag word/Eou pushes (and the auto-stop log) into the past.
+    a.last_loud = None;
     a.started_at = Some(Instant::now());
     let fg = foreground_hwnd();
     if fg != 0 && !own_hwnd(fg) {
@@ -1058,10 +1071,12 @@ impl eframe::App for VoiceApp {
             // this leaves plenty of room for inter-word pauses.
             if self.app.level > self.app.settings.level_gate() {
                 self.app.eou_deadline = None;
+                self.app.last_loud = Some(Instant::now());
             } else if self.app.eou_deadline.is_none() && !self.app.ptt_rec {
                 self.app.eou_deadline = Some(
                     Instant::now() + Duration::from_millis(self.app.settings.grace_ms),
                 );
+                self.app.arm_src = "level";
             }
             if !self.app.buf.is_empty() {
                 let events = self.app.session.as_mut().unwrap().push(&self.app.buf);
@@ -1081,11 +1096,17 @@ impl eframe::App for VoiceApp {
                     // Same `ptt_rec` guard as the start and timer gates:
                     // a held PTT key ends on release, never on a pause.
                     if has_words && !self.app.ptt_rec {
-                        // Words push the countdown out by the same grace:
-                        // the pause always counts from the last sound.
+                        // Words push the countdown by the grace, counted
+                        // from the last LOUD moment (not from this event's
+                        // arrival): a trailing word committed after the
+                        // voice ended would otherwise stretch the pause
+                        // past the user's grace by the ASR latency.
+                        let base =
+                            self.app.last_loud.unwrap_or_else(Instant::now);
                         self.app.eou_deadline = Some(
-                            Instant::now() + Duration::from_millis(self.app.settings.grace_ms),
+                            base + Duration::from_millis(self.app.settings.grace_ms),
                         );
+                        self.app.arm_src = "words";
                     }
                     match ev {
                         Event::Commit(ws) => {
@@ -1116,10 +1137,17 @@ impl eframe::App for VoiceApp {
                                 && self.app.settings.autostop
                                 && !self.app.ptt_rec =>
                         {
+                            // Same last-loud base as the word pushes: the
+                            // Eou event itself arrives after the voice ended
+                            // (end-of-utterance lag), so arming from its
+                            // arrival would overshoot the grace.
+                            let base =
+                                self.app.last_loud.unwrap_or_else(Instant::now);
                             self.app.eou_deadline = Some(
-                                Instant::now()
+                                base
                                     + Duration::from_millis(self.app.settings.grace_ms),
                             );
+                            self.app.arm_src = "eou";
                         }
                         _ => {}
                     }
@@ -1148,6 +1176,18 @@ impl eframe::App for VoiceApp {
                         })
                 };
             if auto_stop || cap {
+                // Instrumentation: how long the pause really was and what
+                // armed the deadline last (the "5 s" may be measured from a
+                // late word/Eou event, not from the end of speech).
+                let sil = self
+                    .app
+                    .last_loud
+                    .map(|t| t.elapsed().as_secs_f32())
+                    .unwrap_or(f32::NAN);
+                log_line(&format!(
+                    "autostop: {:.1} s since last voice, deadline armed by '{}', cap={cap}",
+                    sil, self.app.arm_src
+                ));
                 finish_recording();
             }
         } else {
