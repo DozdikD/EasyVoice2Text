@@ -17,6 +17,24 @@ pub fn mic_list() -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// 1 s TTL cache of `mic_list`: the settings menu rebuilds the mic combo
+/// every frame while open (switch animations, hover repaints), and the cpal
+/// enumeration is the expensive part — worst on Bluetooth headsets. Device
+/// changes are rare; a second of staleness is invisible.
+pub fn mic_list_cached() -> Vec<String> {
+    static CACHE: std::sync::Mutex<Option<(std::time::Instant, Vec<String>)>> =
+        std::sync::Mutex::new(None);
+    let mut c = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((t, v)) = c.as_ref()
+        && t.elapsed() < std::time::Duration::from_secs(1)
+    {
+        return v.clone();
+    }
+    let v = mic_list();
+    *c = Some((std::time::Instant::now(), v.clone()));
+    v
+}
+
 /// Convert a captured chunk to 16 kHz mono (what tinyasr expects): average
 /// the channels down, then linearly resample. The sub-sample tail that the
 /// next output sample would need is kept in `tail` and prepended to the next

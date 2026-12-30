@@ -86,7 +86,7 @@ pub fn draw_log(a: &mut App, ctx: &Context) {
                     )),
             )
             .show(ui, |ui| {
-                if glass_header(ui, ctx, u.debug_win) {
+                if glass_header(ui, ctx, u.debug_win).0 {
                     close = true;
                 }
                 ui.add_space(4.0);

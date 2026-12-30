@@ -19,6 +19,10 @@ fn persist_widget_pos(ctx: &Context, a: &mut App) {
     if let Some(r) = ctx.input(|i| i.viewport().outer_rect) {
         a.settings.overlay_x = Some((r.center().x - WIDGET_PT / 2.0).round() as i32);
         a.settings.overlay_y = Some((r.center().y - WIDGET_PT / 2.0).round() as i32);
+        // The point space this spot was measured in: the first-frame restore
+        // converts through physical pixels when the widget lands on a
+        // monitor with a different scale (mixed-DPI setups).
+        a.settings.overlay_ppp = Some(ctx.viewport(|v| v.input.pixels_per_point).max(0.01));
         a.settings.save();
     }
 }

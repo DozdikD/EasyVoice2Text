@@ -71,6 +71,25 @@ pub fn widget_rect(ctx: &Context) -> Rect {
         .unwrap_or_else(|| Rect::from_center_size(egui::pos2(40.0, 40.0), egui::vec2(80.0, 80.0)))
 }
 
+/// Pixels-per-point of a viewport, with the fallback rule documented in
+/// `screen_rect_pt`: a viewport that was never rendered reports 1.0 — fall
+/// back to the CURRENT (root) viewport's scale, the space placements are
+/// anchored to.
+pub fn ppp_of(ctx: &Context, vp: egui::ViewportId) -> f32 {
+    let ppp = ctx.viewport_for(vp, |v| v.input.pixels_per_point);
+    let ppp = if (ppp - 1.0).abs() < f32::EPSILON {
+        let cur = ctx.viewport(|v| v.input.pixels_per_point);
+        if (cur - 1.0).abs() > f32::EPSILON {
+            cur
+        } else {
+            ppp
+        }
+    } else {
+        ppp
+    };
+    ppp.max(0.01)
+}
+
 /// Bounds of the whole virtual desktop (all monitors combined) in screen
 /// points. Viewport coordinates are global with (0,0) at the virtual screen
 /// origin, so this is the rect to clamp placements against — a single
@@ -90,18 +109,7 @@ pub fn screen_rect_pt(ctx: &Context, vp: egui::ViewportId) -> Rect {
     // ran off-screen). Fall back to the CURRENT viewport's scale — the
     // placement is anchored to the widget, which lives on it — until the
     // target viewport reports a real one.
-    let ppp = ctx.viewport_for(vp, |v| v.input.pixels_per_point);
-    let ppp = if (ppp - 1.0).abs() < f32::EPSILON {
-        let cur = ctx.viewport(|v| v.input.pixels_per_point);
-        if (cur - 1.0).abs() > f32::EPSILON {
-            cur
-        } else {
-            ppp
-        }
-    } else {
-        ppp
-    };
-    let ppp = ppp.max(0.01);
+    let ppp = ppp_of(ctx, vp);
     // The virtual screen can start left/above the primary monitor
     // (negative SM_X/YVIRTUALSCREEN): keep that origin, not ZERO.
     Rect::from_min_size(
@@ -170,8 +178,11 @@ pub fn fit_height(current: f32, bottom: f32, pad: f32, min: f32, max: f32, hyste
 
 /// Frameless glass header shared by the settings menu and the debug console:
 /// painted title + ✕ button, dragging via the native move loop (StartDrag —
-/// screen-space, no per-frame position feedback). Returns `closed`.
-pub fn glass_header(ui: &mut egui::Ui, ctx: &Context, title: &str) -> bool {
+/// screen-space, no per-frame position feedback). Returns `(closed,
+/// dragged)`: `dragged` is true on frames where a native move was issued
+/// from the header — callers animating the window position use it to hand
+/// the window over to the user's drag.
+pub fn glass_header(ui: &mut egui::Ui, ctx: &Context, title: &str) -> (bool, bool) {
     let dark = ui.visuals().dark_mode;
     let (hrect, resp) = ui.allocate_exact_size(
         egui::vec2(ui.available_width(), 34.0),
@@ -226,6 +237,7 @@ pub fn glass_header(ui: &mut egui::Ui, ctx: &Context, title: &str) -> bool {
     );
 
     let mut close = false;
+    let mut dragged = false;
     // Native move loop (same as the widget): the system drag moves the
     // window in screen space. Re-sent every frame while pressed: the first
     // press may only focus the window (StartDrag is ignored without focus).
@@ -234,6 +246,7 @@ pub fn glass_header(ui: &mut egui::Ui, ctx: &Context, title: &str) -> bool {
             .input(|i| i.pointer.button_down(egui::PointerButton::Primary));
         if primary && !over_close {
             ctx.send_viewport_cmd(ViewportCommand::StartDrag);
+            dragged = true;
         }
     }
     // Close on the PRESS over the ✕, not on release: a native drag moves
@@ -245,7 +258,7 @@ pub fn glass_header(ui: &mut egui::Ui, ctx: &Context, title: &str) -> bool {
     {
         close = true;
     }
-    close
+    (close, dragged)
 }
 
 /// Engraved glass groove: a dark hairline with a bright line under it.

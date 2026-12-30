@@ -304,12 +304,32 @@ fn fetch_zip(dir: &std::path::Path) -> Result<usize, String> {
         let mut head = [0u8; 2];
         let magic = f.read(&mut head).unwrap_or(0) == 2 && head == *b"PK";
         if magic {
+            // Unknown expected size (the API response carried no `size`):
+            // the length check above is off — validate the archive itself
+            // so a truncated download still retries here instead of
+            // failing later at unpack with the retry budget already spent.
+            if size == 0 && !tar_lists(&zip) {
+                last = "download failed (unverifiable size)".into();
+                std::thread::sleep(std::time::Duration::from_secs(2));
+                continue;
+            }
             return Ok(size);
         }
         last = "download failed".into();
         std::thread::sleep(std::time::Duration::from_secs(2));
     }
     Err(last)
+}
+
+/// True when `tar -tf` lists the archive without errors (bsdtar reads the
+/// zip central directory — cheap even for the 40 MB release zip).
+fn tar_lists(zip: &std::path::Path) -> bool {
+    cmd("tar.exe")
+        .args(["-tf"])
+        .arg(zip)
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
 }
 
 /// Download the release zip, unpack it, swap the exe in place (the old one
@@ -395,18 +415,28 @@ pub fn apply(_tag: &str, lang: &str) -> Result<(), String> {
     // fail with a sharing violation; the delayed cmd line retries after the
     // restart, when no holder is left.
     let _ = std::fs::remove_file(&old);
-    // cmd.exe expands %VAR% inside the line: double the percents so a
-    // path like C:\Up%date%\ survives the relaunch.
+    // cmd.exe expands %VAR% inside the line, but collapses %% to % ONLY in
+    // batch files — on a plain `cmd /C` line the doubled percents survive
+    // as-is and a literal % in the path (C:\Up%date%\...) breaks both
+    // `start` and `del`. Write the line into a temp .bat, where the %%
+    // escaping works as intended, and run that. The bat lives in the
+    // per-process update dir, removed at the next apply().
     let esc = |p: &std::path::Path| p.display().to_string().replace('%', "%%");
-    let cmdline = format!(
-        "ping -n 3 127.0.0.1 >NUL & start \"\" \"{}\" & del /q \"{}\" 2>NUL",
-        esc(&exe),
-        esc(&old)
-    );
-    // raw_arg: cmd parses the whole line itself; Rust's usual quoting
-    // would escape the inner quotes as \" and start would choke on them.
+    let bat = dir.join("relaunch.bat");
+    std::fs::write(
+        &bat,
+        format!(
+            "@ping -n 3 127.0.0.1 >NUL & start \"\" \"{}\" & del /q \"{}\" 2>NUL\r\n",
+            esc(&exe),
+            esc(&old)
+        ),
+    )
+    .map_err(|e| e.to_string())?;
+    // raw_arg: cmd parses the bat path itself; Rust's usual quoting would
+    // escape the inner quotes as \" and cmd would choke on them.
     let mut c = cmd("cmd");
-    c.raw_arg("/C").raw_arg(&cmdline)
+    c.raw_arg("/C")
+        .raw_arg(format!("\"{}\"", bat.display()))
         .spawn()
         .map_err(|e| e.to_string())?;
     // Announce the restart only AFTER the cmd actually spawned: a spawn

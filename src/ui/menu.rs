@@ -36,7 +36,18 @@ pub fn draw_menu(a: &mut App, ctx: &Context) {
     // Anchor the menu right next to the widget window, kept inside the
     // virtual screen: flip to the widget's left when the right side is
     // tight, and clamp Y for the (up to 1000 pt tall) menu.
-    let wr = widget_rect(ctx);
+    // Mixed point spaces: the widget rect is in the ROOT viewport's points
+    // while the screen bounds and MENU_WIDTH are in the menu's — and
+    // OuterPosition is scaled by the TARGET viewport's ppp (egui-winit).
+    // Under mixed DPI the two differ, so convert the widget rect into the
+    // menu's space before any flip/clamp math.
+    let wr0 = widget_rect(ctx);
+    let k = ctx.viewport(|v| v.input.pixels_per_point).max(0.01) / ppp_of(ctx, menu_vp());
+    let wr = if (k - 1.0).abs() < 0.01 {
+        wr0
+    } else {
+        egui::Rect::from_min_max(wr0.min * k, wr0.max * k)
+    };
     let sr = screen_rect_pt(ctx, menu_vp());
     let x = if wr.max.x + 8.0 + MENU_WIDTH <= sr.max.x - 8.0 {
         wr.max.x + 8.0
@@ -111,6 +122,7 @@ pub fn draw_menu(a: &mut App, ctx: &Context) {
     builder = builder.with_visible(styled_now);
 
     let mut close = false;
+    let mut hdr_dragged = false;
     let mut measured: Option<f32> = None;
     ctx.show_viewport_immediate(menu_vp(), builder, |ui, _class| {
         if close_requested(ctx) {
@@ -139,7 +151,7 @@ pub fn draw_menu(a: &mut App, ctx: &Context) {
                     )),
             )
             .show(ui, |ui| {
-                if glass_header(
+                let (closed_hdr, dragged_hdr) = glass_header(
                     ui,
                     ctx,
                     &format!(
@@ -147,8 +159,12 @@ pub fn draw_menu(a: &mut App, ctx: &Context) {
                         crate::win32::APP_HEADER,
                         env!("CARGO_PKG_VERSION")
                     ),
-                ) {
+                );
+                if closed_hdr {
                     close = true;
+                }
+                if dragged_hdr {
+                    hdr_dragged = true;
                 }
                 ui.add_space(6.0);
                 menu_body(a, ui, ctx, &mut close);
@@ -156,6 +172,12 @@ pub fn draw_menu(a: &mut App, ctx: &Context) {
                 measured = Some(ui.min_rect().max.y);
             });
     });
+
+    // A header drag during the slide takes over: cancel the animation so
+    // the settle frame does not yank the window back to its anchor.
+    if hdr_dragged {
+        a.menu_at = None;
+    }
 
     // Size-to-fit: re-measure every frame and resize the window on the next
     // one (a changed builder inner_size is applied by eframe as a command).
@@ -516,7 +538,7 @@ fn menu_body(a: &mut App, ui: &mut egui::Ui, ctx: &Context, close: &mut bool) {
     glass_separator(ui);
     ui.add_space(8.0);
     menu_section(ui, u.sec_mic);
-    let mics = audio::mic_list();
+    let mics = audio::mic_list_cached();
     // ComboBox (listbox) picker: "по умолчанию" + every detected device;
     // the full width matches the other menu rows.
     let mut options = vec![u.mic_default.to_string()];

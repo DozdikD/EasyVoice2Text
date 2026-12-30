@@ -65,6 +65,11 @@ pub struct Settings {
     /// Widget window position in screen points (None = center on screen).
     pub overlay_x: Option<i32>,
     pub overlay_y: Option<i32>,
+    /// Pixels-per-point of the monitor `overlay_x/y` were measured on: the
+    /// restore converts through physical pixels when the widget lands on a
+    /// monitor with a different scale (mixed-DPI setups). None (old inis)
+    /// = trust the saved point space as-is.
+    pub overlay_ppp: Option<f32>,
     pub overlay_visible: bool,
     pub log_visible: bool,
     /// Theme override: None = follow the Windows theme, Some(light).
@@ -79,7 +84,7 @@ pub struct Settings {
     pub voice_mode: bool,
     /// Recording length cap in seconds (0 = no cap). The menu offers presets
     /// (CAP_CHOICES_SECS) plus unlimited; a hand-edited value snaps to the
-    /// nearest preset in the UI.
+    /// nearest preset at load.
     pub max_rec_secs: u32,
 }
 
@@ -100,6 +105,7 @@ impl Default for Settings {
             mic_sens: 0.5,
             overlay_x: None,
             overlay_y: None,
+            overlay_ppp: None,
             overlay_visible: true,
             log_visible: false,
             // Follow the Windows theme (the menu's "Auto" segment).
@@ -196,9 +202,9 @@ impl Settings {
                         s.hotkey = hk;
                     }
                 }
-                "ptt" => s.ptt = v == "true" || v == "1",
-                "autostop" => s.autostop = v == "true" || v == "1",
-                "sounds" => s.sounds = v == "true" || v == "1",
+                "ptt" => s.ptt = v.eq_ignore_ascii_case("true") || v == "1",
+                "autostop" => s.autostop = v.eq_ignore_ascii_case("true") || v == "1",
+                "sounds" => s.sounds = v.eq_ignore_ascii_case("true") || v == "1",
                 "grace_ms" => {
                     if let Ok(ms) = v.parse::<u64>() {
                         s.grace_ms = ms;
@@ -245,18 +251,28 @@ impl Settings {
                         s.overlay_y = Some(v);
                     }
                 }
-                "overlay_visible" => s.overlay_visible = v == "true" || v == "1",
-                "log_visible" => s.log_visible = v == "true" || v == "1",
-                "theme" => {
-                    s.theme = match v {
-                        "light" => Some(true),
-                        "dark" => Some(false),
-                        _ => None,
+                "overlay_ppp" => {
+                    if let Ok(v) = v.parse::<f32>()
+                        && v.is_finite()
+                        && v > 0.01
+                    {
+                        s.overlay_ppp = Some(v);
                     }
                 }
-                "hint_enabled" => s.hint_enabled = v == "true" || v == "1",
-                "autostart" => s.autostart = v == "true" || v == "1",
-                "voice_mode" => s.voice_mode = v == "true" || v == "1",
+                "overlay_visible" => s.overlay_visible = v.eq_ignore_ascii_case("true") || v == "1",
+                "log_visible" => s.log_visible = v.eq_ignore_ascii_case("true") || v == "1",
+                // Last valid value wins (same rule as overlay_x/y): a broken
+                // duplicate or a hand-edited "theme=bright" after a good one
+                // must not silently reset the saved theme back to auto.
+                "theme" => match v {
+                    "auto" => s.theme = None,
+                    "light" => s.theme = Some(true),
+                    "dark" => s.theme = Some(false),
+                    _ => {}
+                },
+                "hint_enabled" => s.hint_enabled = v.eq_ignore_ascii_case("true") || v == "1",
+                "autostart" => s.autostart = v.eq_ignore_ascii_case("true") || v == "1",
+                "voice_mode" => s.voice_mode = v.eq_ignore_ascii_case("true") || v == "1",
                 "max_rec_secs" => {
                     if let Ok(v) = v.parse::<u32>() {
                         s.max_rec_secs = v;
@@ -279,6 +295,16 @@ impl Settings {
         s.grace_ms = s
             .grace_ms
             .clamp(*CUSTOM_GRACE_SECS.start() * 1000, *CUSTOM_GRACE_SECS.end() * 1000);
+        // Snap a hand-edited cap to the nearest menu preset: the segment
+        // shows the nearest preset while the effective cap would stay the
+        // raw value — snapping at load keeps menu and behaviour in
+        // agreement (0 = unlimited maps past the presets and stays 0).
+        let cap_idx = cap_choice_idx(s.max_rec_secs);
+        s.max_rec_secs = if cap_idx < CAP_CHOICES_SECS.len() {
+            CAP_CHOICES_SECS[cap_idx]
+        } else {
+            0
+        };
         s
     }
 
@@ -309,7 +335,7 @@ impl Settings {
             let _ = std::fs::create_dir_all(dir);
         }
         let body = format!(
-            "hotkey={}\nptt={}\nautostop={}\nsounds={}\ngrace_ms={}\ncustom_grace_ms={}\ngrace_choice={}\nlang={}\nmic={}\nmic_sens={}\noverlay_x={}\noverlay_y={}\noverlay_visible={}\nlog_visible={}\ntheme={}\nhint_enabled={}\nautostart={}\nvoice_mode={}\nmax_rec_secs={}\n",
+            "hotkey={}\nptt={}\nautostop={}\nsounds={}\ngrace_ms={}\ncustom_grace_ms={}\ngrace_choice={}\nlang={}\nmic={}\nmic_sens={}\noverlay_x={}\noverlay_y={}\noverlay_ppp={}\noverlay_visible={}\nlog_visible={}\ntheme={}\nhint_enabled={}\nautostart={}\nvoice_mode={}\nmax_rec_secs={}\n",
             self.hotkey,
             self.ptt,
             self.autostop,
@@ -322,6 +348,7 @@ impl Settings {
             self.mic_sens,
             self.overlay_x.map(|x| x.to_string()).unwrap_or_default(),
             self.overlay_y.map(|y| y.to_string()).unwrap_or_default(),
+            self.overlay_ppp.map(|v| v.to_string()).unwrap_or_default(),
             self.overlay_visible,
             self.log_visible,
             match self.theme {

@@ -176,12 +176,21 @@ pub fn send_ctrl_v() -> u32 {
                 },
             },
         };
-        let inputs = [
-            key(VK_CONTROL, 0),
-            key(VK_V, 0),
-            key(VK_V, KEYEVENTF_KEYUP),
-            key(VK_CONTROL, KEYEVENTF_KEYUP),
-        ];
+        // Ctrl already physically held (text selection, sticky keys): a
+        // second Ctrl down followed by its up would cancel the user's own
+        // hold — press only V, the modifier is already down.
+        let v_down = key(VK_V, 0);
+        let v_up = key(VK_V, KEYEVENTF_KEYUP);
+        let inputs: Vec<INPUT> = if key_down(VK_CONTROL as i32) {
+            vec![v_down, v_up]
+        } else {
+            vec![
+                key(VK_CONTROL, 0),
+                v_down,
+                v_up,
+                key(VK_CONTROL, KEYEVENTF_KEYUP),
+            ]
+        };
         SendInput(
             inputs.len() as u32,
             inputs.as_ptr(),
@@ -753,6 +762,25 @@ pub fn start_hook_thread(app_ptr: AppPtr, tx: mpsc::Sender<(u32, Modifiers)>, ct
                     });
                 }
             }
+            // Tray icon retry: NIM_ADD went out without an icon (the first
+            // mic_icon() failed on a transient DIB/DC error) — retry at a
+            // slow cadence and hot-swap the icon in once one is created.
+            if tick % 40 == 0 && !TRAY_ICON_OK.load(std::sync::atomic::Ordering::Relaxed) {
+                let h = *TRAY_HWND.lock().unwrap();
+                if h != 0 {
+                    let icon = mic_icon();
+                    if icon != 0 {
+                        let mut nid: NOTIFYICONDATAW = unsafe { std::mem::zeroed() };
+                        nid.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
+                        nid.hWnd = h as HWND;
+                        nid.uID = 1;
+                        nid.uFlags = NIF_ICON;
+                        nid.hIcon = icon as _;
+                        unsafe { Shell_NotifyIconW(NIM_MODIFY, &nid) };
+                        TRAY_ICON_OK.store(true, std::sync::atomic::Ordering::Relaxed);
+                    }
+                }
+            }
             // Capture fallback: LL-hook notifications can stop being
             // delivered (Windows drops the chain); poll key transitions
             // so hotkey capture never depends on the hook staying alive.
@@ -1128,7 +1156,11 @@ unsafe fn create_tray() {
     nid.uID = 1;
     nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
     nid.uCallbackMessage = WM_TRAY;
-    nid.hIcon = mic_icon() as _;
+    let icon = mic_icon();
+    // A failed icon (transient DIB/DC error) must not leave the tray blank
+    // for the whole session: the pump loop retries and hot-swaps it in.
+    TRAY_ICON_OK.store(icon != 0, std::sync::atomic::Ordering::Relaxed);
+    nid.hIcon = icon as _;
     nid.szTip = tip;
     *TRAY_HWND.lock().unwrap() = hwnd as usize;
     crate::app::log_line(&crate::i18n::fill(
@@ -1164,6 +1196,10 @@ pub fn refresh_tray_tip() {
 
 /// Tray message window (set by create_tray on the hook thread).
 static TRAY_HWND: Mutex<usize> = Mutex::new(0);
+/// True once the tray icon exists: create_tray records whether the first
+/// `mic_icon()` succeeded, and the pump loop retries (NIM_MODIFY) while it
+/// is false — a failed icon would otherwise stay blank all session.
+static TRAY_ICON_OK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Remove the tray icon on app exit so no ghost icon lingers in the
 /// notification area until hover.

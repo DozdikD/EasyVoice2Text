@@ -725,9 +725,14 @@ pub fn start_recording() {
     log_line(u.recording);
 }
 
+/// Serialises the paste workers: two quick dictations could otherwise
+/// interleave clipboard-set / Ctrl+V and paste the newer text twice.
+static PASTE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// Freeze the session, collect the final text, log it, copy to clipboard,
-/// then focus the target window (the one focused when dictation started) and
-/// send Ctrl+V so the text lands in its input field.
+/// then focus the paste target (the last external window the tracker saw —
+/// it follows Alt+Tab during the recording) and send Ctrl+V so the text
+/// lands in its input field.
 pub fn finish_recording() {
     let a = app();
     // PTT bookkeeping: the hold that started this recording is over. Drop
@@ -800,46 +805,57 @@ pub fn finish_recording() {
         return;
     }
     log_line(&crate::i18n::fill(u.result, &[&text]));
-    match Clipboard::new() {
-        Ok(mut cb) => {
-            if cb.set_text(&text).is_ok() {
-                // Return focus to the window the user was dictating into,
-                // then send Ctrl+V so the text lands in its input field.
-                // Fresh launch with no prior external focus: the tracker
-                // never ran and start_recording only ever sees the
-                // widget's own window — fall back to whatever still has
-                // the foreground (the text is on the clipboard either way).
-                let mut target = a.target_hwnd.load(Ordering::Relaxed);
-                if target == 0 {
-                    let fg = foreground_hwnd();
-                    if fg != 0 && !own_hwnd(fg) {
-                        target = fg;
+    // Clipboard + focus + paste run on a worker: the 60 ms focus settle and
+    // the clipboard round-trip used to freeze every window (widget, menu,
+    // bubble) right when the user reaches for the next hotkey. The log
+    // lines travel through the same channel as the UI's, so ordering against
+    // a fresh user action may interleave — harmless.
+    let target0 = a.target_hwnd.load(Ordering::Relaxed);
+    let lang = a.settings.lang.clone();
+    std::thread::spawn(move || {
+        let _guard = PASTE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let u = crate::i18n::ui(&lang);
+        match Clipboard::new() {
+            Ok(mut cb) => {
+                if cb.set_text(&text).is_ok() {
+                    // Return focus to the window the user was dictating into,
+                    // then send Ctrl+V so the text lands in its input field.
+                    // Fresh launch with no prior external focus: the tracker
+                    // never ran and start_recording only ever sees the
+                    // widget's own window — fall back to whatever still has
+                    // the foreground (the text is on the clipboard either way).
+                    let mut target = target0;
+                    if target == 0 {
+                        let fg = foreground_hwnd();
+                        if fg != 0 && !own_hwnd(fg) {
+                            target = fg;
+                        }
                     }
-                }
-                let mut focused = set_foreground(target);
-                if !focused && target != 0 {
-                    // The recorded target died between start and paste:
-                    // fall back to whatever still holds the foreground.
-                    let fg = foreground_hwnd();
-                    if fg != 0 && !own_hwnd(fg) {
-                        target = fg;
-                        focused = set_foreground(target);
+                    let mut focused = set_foreground(target);
+                    if !focused && target != 0 {
+                        // The recorded target died between start and paste:
+                        // fall back to whatever still holds the foreground.
+                        let fg = foreground_hwnd();
+                        if fg != 0 && !own_hwnd(fg) {
+                            target = fg;
+                            focused = set_foreground(target);
+                        }
                     }
-                }
-                std::thread::sleep(Duration::from_millis(60));
-                let n = send_ctrl_v();
-                let title = foreground_title();
-                if n > 0 {
-                    log_line(&crate::i18n::fill(u.paste_ok, &[&title, &n, &focused]));
+                    std::thread::sleep(Duration::from_millis(60));
+                    let n = send_ctrl_v();
+                    let title = foreground_title();
+                    if n > 0 {
+                        log_line(&crate::i18n::fill(u.paste_ok, &[&title, &n, &focused]));
+                    } else {
+                        log_line(&crate::i18n::fill(u.paste_fail, &[&title]));
+                    }
                 } else {
-                    log_line(&crate::i18n::fill(u.paste_fail, &[&title]));
+                    log_line(u.clip_fail);
                 }
-            } else {
-                log_line(u.clip_fail);
             }
+            Err(e) => log_line(&crate::i18n::fill(u.clip_unavailable, &[&e])),
         }
-        Err(e) => log_line(&crate::i18n::fill(u.clip_unavailable, &[&e])),
-    }
+    });
 }
 
 // ---------------------------------------------------------------------------
@@ -958,11 +974,29 @@ impl eframe::App for VoiceApp {
         if !self.app.positioned {
             self.app.positioned = true;
             match (self.app.settings.overlay_x, self.app.settings.overlay_y) {
-                (Some(x), Some(y)) => ui::shared::move_widget_center(
-                    ctx,
-                    x as f32 + ui::shared::WIDGET_PT / 2.0,
-                    y as f32 + ui::shared::WIDGET_PT / 2.0,
-                ),
+                (Some(x), Some(y)) => {
+                    // Mixed-DPI: the saved spot lives in the point space of
+                    // the monitor where it was dragged. When the widget lands
+                    // on a monitor with a different scale, convert through
+                    // physical pixels so it appears at the same physical
+                    // spot instead of being rescaled by the new ppp. Old
+                    // inis without overlay_ppp keep the plain interpretation.
+                    let mut cx = x as f32;
+                    let mut cy = y as f32;
+                    if let Some(saved_ppp) = self.app.settings.overlay_ppp {
+                        let now_ppp = ctx.viewport(|v| v.input.pixels_per_point).max(0.01);
+                        if (saved_ppp - now_ppp).abs() > 0.01 {
+                            let k = saved_ppp / now_ppp;
+                            cx *= k;
+                            cy *= k;
+                        }
+                    }
+                    ui::shared::move_widget_center(
+                        ctx,
+                        cx + ui::shared::WIDGET_PT / 2.0,
+                        cy + ui::shared::WIDGET_PT / 2.0,
+                    )
+                }
                 _ => ui::shared::center_widget(ctx),
             }
         }
