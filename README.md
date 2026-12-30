@@ -56,7 +56,7 @@
 1. **Хоткей** (по умолчанию `Shift+Z`) — старт записи; повторное нажатие — стоп. В режиме push-to-talk запись идёт, пока клавиша зажата.
 2. tinyasr стримит транскрипцию в «пузырь» над виджетом — слова видны в реальном времени.
 3. По остановке текст копируется в буфер и отправляется `Ctrl+V` в окно, которое было активно в момент старта записи.
-4. **Автоостоп**: запись сама заканчивается после тишины — пауза настраивается (5 / 7 / 10 с или своя, 1–60 с). Таймер идёт от последнего звука: голос его ставит на паузу.
+4. **Автоостоп**: запись сама заканчивается после тишины — пауза настраивается (2 / 5 / 10 с или своя, 1–60 с). Таймер идёт от последнего звука: голос его ставит на паузу.
 
 ## 🖱️ Жесты и управление
 
@@ -203,7 +203,7 @@ language packs out of the box.
 1. **Hotkey** (`Shift+Z` by default) — start recording; press again — stop. In push-to-talk mode recording lasts while the key is held.
 2. tinyasr streams the transcription into a «bubble» above the widget — words appear in real time.
 3. On stop, the text is copied to the clipboard and sent as `Ctrl+V` to the window that was active when recording started.
-4. **Autostop**: recording ends on its own after silence — the pause is configurable (5 / 7 / 10 s or a custom 1–60 s). The timer counts from the last sound: your voice resets it.
+4. **Autostop**: recording ends on its own after silence — the pause is configurable (2 / 5 / 10 s or a custom 1–60 s). The timer counts from the last sound: your voice resets it.
 
 ## 🖱️ Gestures and controls
 
@@ -223,7 +223,7 @@ language packs out of the box.
 - **Hotkey** — capture almost any key: letters, digits, punctuation, Space / Enter / Esc, arrows, PageUp/Down, Home/End, Insert/Delete, PrintScreen, F5…F24, numpad and its operators.
 - **Theme** — dark/light (follows the system, can be switched manually).
 - **Push-to-talk** — record while holding the hotkey instead of toggling.
-- **Autostop on silence** — pause presets 5 / 7 / 10 s + a custom 1–60 s interval.
+- **Autostop on silence** — pause presets 2 / 5 / 10 s + a custom 1–60 s interval.
 - **Sound** — quiet clicks on recording start and stop (synthesized, no files).
 - **Microphone** — the system default or any detected device; a disconnected headset does not vanish from the list but is shown as a separate row.
 - **Mic sensitivity** — a 0-100% slider (default 50%) that moves both "counts as voice" gates at once: the raw level threshold and the VAD probability. Left = noisy rooms (stricter), right = quiet mics (more lenient).

@@ -6,7 +6,7 @@ use global_hotkey::hotkey::{Code, HotKey, Modifiers};
 
 /// Grace period after an end-of-turn signal before we stop on our own.
 pub const GRACE_DEFAULT_MS: u64 = 5000;
-pub const GRACE_CHOICES_MS: [u64; 3] = [5000, 7000, 10000];
+pub const GRACE_CHOICES_MS: [u64; 3] = [2000, 5000, 10000];
 /// Starting value of the user-defined "custom" pause (seconds control).
 pub const CUSTOM_GRACE_DEFAULT_MS: u64 = 1000;
 /// Bounds of the custom pause, in whole seconds.
