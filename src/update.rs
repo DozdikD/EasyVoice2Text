@@ -223,10 +223,18 @@ fn zip_asset(body: &str) -> Option<(String, usize)> {
             && u.to_ascii_lowercase().ends_with(".zip")
         {
             // The asset's "size" field sits BEFORE its download url in the
-            // GitHub JSON, so search backwards from the url position.
-            let size = body[..off + i]
+            // GitHub JSON, so search backwards from the url position — but
+            // only within THIS asset object: a rfind over the whole prefix
+            // would pick up the PREVIOUS asset's size when this one lacks
+            // its own field (the previous asset's url is the last thing
+            // before this object begins).
+            let from = body[..off + i]
+                .rfind("\"browser_download_url\"")
+                .map(|k| k + "\"browser_download_url\"".len())
+                .unwrap_or(0);
+            let size = body[from..off + i]
                 .rfind("\"size\":")
-                .and_then(|k| json_num(&body[k..], "\"size\":"))
+                .and_then(|k| json_num(&body[from + k..], "\"size\":"))
                 .unwrap_or(0);
             return Some((u, size));
         }

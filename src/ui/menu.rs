@@ -775,11 +775,13 @@ fn menu_body(a: &mut App, ui: &mut egui::Ui, ctx: &Context, close: &mut bool) {
         crate::app::do_update(a);
         if a.upd_status.is_some() {
             // The update owns the screen: close the menu and hide every
-            // other window, leaving only the status bubble.
+            // other window, leaving only the status bubble. The disc is
+            // the exception: mid-dictation it stays visible (the rec
+            // contract — right-click target), like every other hide path.
             a.menu_open = false;
             a.menu_at = None;
             a.menu_ready = false;
-            set_widget_visible(ctx, false);
+            set_widget_visible(ctx, a.mode() == Mode::Recording);
             set_log_visible(ctx, false);
             set_hint_visible(ctx, false);
             // Guard like every other hide call: commanding a never-shown

@@ -59,7 +59,13 @@ pub fn draw_bubble(a: &mut App, ctx: &Context) {
         return;
     }
     // Back from a hidden status window: make sure the viewport is shown.
-    ctx.send_viewport_cmd_to(bubble_vp(), ViewportCommand::Visible(true));
+    // Guarded like every other command: on the first recording frame the
+    // bubble window does not exist yet, and commanding a never-shown
+    // viewport would materialise an untitled default state (the builder
+    // below creates it properly in the same frame).
+    if crate::win32::glass_window_exists(BUBBLE_TITLE) {
+        ctx.send_viewport_cmd_to(bubble_vp(), ViewportCommand::Visible(true));
+    }
 
     let (fill, stroke) = glass_tint(a.theme_light);
     let col = if a.theme_light {

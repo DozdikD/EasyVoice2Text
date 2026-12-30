@@ -1056,6 +1056,11 @@ impl eframe::App for VoiceApp {
             // While dictating the disc shows even when "hidden", so there is
             // always a right-click target to get the menu back.
             || self.app.mode() == Mode::Recording;
+        // True only on the very first frame (the Option starts unsynced so
+        // the saved state always applies): a saved hidden state at launch
+        // means the disc never showed, and the hide branch below must not
+        // fold it away.
+        let first_sync = self.app.vis_synced.is_none();
         if self.app.vis_synced != Some(want) {
             self.app.vis_synced = Some(want);
             if want {
@@ -1068,6 +1073,16 @@ impl eframe::App for VoiceApp {
                     self.app.spawn_at = Some(Instant::now());
                     self.app.spawn_arm = 0;
                 }
+            } else if first_sync {
+                // Saved hidden state at launch: the disc never showed, so
+                // there is nothing to fold away. App::new arms the spawn
+                // animation unconditionally — clearing it here stops an
+                // invisible disc from flashing spawn + collapse (and the
+                // 16 ms frames behind them) at every launch.
+                self.app.spawn_at = None;
+                self.app.spawn_base = None;
+                self.app.collapse_at = None;
+                self.app.collapse_base = None;
             } else {
                 // Mirror of the spawn, faster: fold away, then hide.
                 self.app.collapse_at = Some(Instant::now());
@@ -1493,20 +1508,20 @@ impl eframe::App for VoiceApp {
         let animating = self.app.spawn_at.is_some()
             || self.app.collapse_at.is_some()
             || self.app.menu_at.is_some()
-            || self
-                .app
-                .preview_until
-                .is_some_and(|t| std::time::Instant::now() < t)
-            // The recording fade, the hint timer and the toast deadline
-            // only advance inside ui passes — a hidden root (tray) runs
-            // none, so polling for them there would burn 16 ms frames
-            // with nothing to animate (the fade would freeze mid-value
-            // forever and keep the poll at frame rate until restore).
-            // The status window below is a SEPARATE viewport that stays
-            // up while the root hides, so it keeps its own ungated
-            // cadence.
+            // The capture preview, the recording fade, the hint timer and
+            // the toast deadline only advance inside ui passes — a hidden
+            // root (tray) runs none, so polling for them there would burn
+            // 16 ms frames with nothing to animate (the fade would freeze
+            // mid-value forever and keep the poll at frame rate until
+            // restore). The status window below is a SEPARATE viewport
+            // that stays up while the root hides, so it keeps its own
+            // ungated cadence.
             || ((self.app.settings.overlay_visible || self.app.mode() == Mode::Recording)
-                && ((self.app.rec_fade > 0.02) != (self.app.mode() == Mode::Recording)
+                && (self
+                    .app
+                    .preview_until
+                    .is_some_and(|t| std::time::Instant::now() < t)
+                    || (self.app.rec_fade > 0.02) != (self.app.mode() == Mode::Recording)
                     || (self.app.settings.hint_enabled && !self.app.hint_done)
                     || self
                         .app

@@ -367,7 +367,10 @@ impl Settings {
         // Atomic save: write a temp file, then rename over the target.
         // A plain fs::write truncates first — a crash/power loss mid-write
         // would leave a half-written ini and silently lose the tail keys.
-        let tmp = p.with_extension("tmp");
+        // The temp name carries the pid: the exit handoff briefly runs two
+        // processes over the same APPDATA, and a shared "settings.tmp"
+        // would let the first rename steal the second's bytes.
+        let tmp = p.with_extension(format!("{}.tmp", std::process::id()));
         let r = std::fs::write(&tmp, &body).and_then(|_| std::fs::rename(&tmp, &p));
         if let Err(e) = r {
             // eprintln goes nowhere under the windows subsystem; the log

@@ -1055,7 +1055,9 @@ pub fn draw_update_status(a: &mut App, ctx: &Context) {
     if dismiss {
         a.upd_status = None;
         // Bring the hidden windows back the way they were configured.
-        set_widget_visible(ctx, a.settings.overlay_visible);
+        // The recording exception applies again: a dictation that outlived
+        // the status window keeps its disc on screen.
+        set_widget_visible(ctx, a.settings.overlay_visible || a.mode() == Mode::Recording);
         set_log_visible(ctx, a.settings.overlay_visible);
     }
     // Stages like unpack/install emit no progress messages; keep the

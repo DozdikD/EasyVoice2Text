@@ -127,22 +127,31 @@ pub fn set_autostart(on: bool) {
             return;
         }
         if on {
-            if let Ok(exe) = std::env::current_exe() {
-                // Encode through OsStr, not Display: a non-UTF-8 path
-                // would turn into U+FFFD and the Run entry would point at
-                // a path that does not exist.
-                use std::os::windows::ffi::OsStrExt;
-                let mut cmd: Vec<u16> = "\"".encode_utf16().collect();
-                cmd.extend(exe.as_os_str().encode_wide());
-                cmd.extend("\"".encode_utf16().chain(std::iter::once(0)));
-                RegSetValueExW(
-                    h,
-                    name.as_ptr(),
-                    0,
-                    REG_SZ,
-                    cmd.as_ptr() as *const u8,
-                    (cmd.len() * 2) as u32,
-                );
+            // current_exe() failing is not fatal (the app keeps running),
+            // but silently skipping the Run entry would leave the checkbox
+            // lying — log it so the user sees why autostart did not stick.
+            match std::env::current_exe() {
+                Ok(exe) => {
+                    // Encode through OsStr, not Display: a non-UTF-8 path
+                    // would turn into U+FFFD and the Run entry would point at
+                    // a path that does not exist.
+                    use std::os::windows::ffi::OsStrExt;
+                    let mut cmd: Vec<u16> = "\"".encode_utf16().collect();
+                    cmd.extend(exe.as_os_str().encode_wide());
+                    cmd.extend("\"".encode_utf16().chain(std::iter::once(0)));
+                    RegSetValueExW(
+                        h,
+                        name.as_ptr(),
+                        0,
+                        REG_SZ,
+                        cmd.as_ptr() as *const u8,
+                        (cmd.len() * 2) as u32,
+                    );
+                }
+                Err(e) => {
+                    let u = crate::i18n::ui(&hook_lang());
+                    crate::app::log_line(&crate::i18n::fill(u.autostart_err, &[&e]));
+                }
             }
         } else {
             RegDeleteValueW(h, name.as_ptr());
@@ -201,11 +210,15 @@ pub fn send_ctrl_v() -> u32 {
         // a dropped V. One retry of the whole batch; worst case the V
         // lands twice, which beats a stuck modifier.
         if (n as usize) < inputs.len() {
-            SendInput(
+            let second = SendInput(
                 inputs.len() as u32,
                 inputs.as_ptr(),
                 std::mem::size_of::<INPUT>() as i32,
-            )
+            );
+            // Report the better attempt: a retry that also came back empty
+            // would otherwise log paste_fail even though the first attempt
+            // already delivered the V press.
+            if second > n { second } else { n }
         } else {
             n
         }
@@ -371,7 +384,7 @@ fn subclass_glass_window(h: HWND) {
         return;
     }
     let key = h as usize;
-    let mut guard = ORIG_PROCS.lock().unwrap();
+    let mut guard = ORIG_PROCS.lock().unwrap_or_else(|e| e.into_inner());
     let map = guard.get_or_insert_with(HashMap::new);
     // Drop dead entries: Windows recycles HWND values, and a destroyed
     // window's key would otherwise linger in the map for the whole
