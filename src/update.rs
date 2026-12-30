@@ -90,28 +90,48 @@ fn json_num(body: &str, key: &str) -> Option<usize> {
     rest[..end].parse().ok()
 }
 
-/// Latest release tag when it is newer than the running version.
-pub fn check() -> Option<String> {
-    let body = curl(&["-sL", "--max-time", "15", API])?;
-    let tag = json_str(&body, "\"tag_name\":")?;
-    let cur = ver(env!("CARGO_PKG_VERSION"))?;
-    let new = ver(&tag)?;
-    (new > cur).then_some(tag)
+/// Startup-check outcome: a newer release tag, an already up-to-date
+/// running build, or a failed check (network / parse). The up-to-date and
+/// the failed cases must stay distinct: conflating them made every build
+/// equal to the latest release report «update check failed».
+pub enum Check {
+    New(String),
+    UpToDate,
+    Failed,
+}
+
+pub fn check() -> Check {
+    let Some(body) = curl(&["-sL", "--max-time", "15", API]) else {
+        return Check::Failed;
+    };
+    let Some(tag) = json_str(&body, "\"tag_name\":") else {
+        return Check::Failed;
+    };
+    let (Some(cur), Some(new)) = (ver(env!("CARGO_PKG_VERSION")), ver(&tag))
+    else {
+        return Check::Failed;
+    };
+    if new > cur {
+        Check::New(tag)
+    } else {
+        Check::UpToDate
+    }
 }
 
 /// Run a check on a worker thread. A newer tag goes to the UI (toast +
 /// green badge); a failed check logs the error itself, so the worker never
-/// stays silent.
+/// stays silent. Up-to-date is silent by design.
 pub fn spawn_check(lang: String) {
     let tx = UPDATE_TX.lock().unwrap_or_else(|e| e.into_inner()).clone();
     std::thread::spawn(move || {
         match check() {
-            Some(tag) => {
+            Check::New(tag) => {
                 if let Some(tx) = tx {
                     let _ = tx.send(tag);
                 }
             }
-            None => {
+            Check::UpToDate => {}
+            Check::Failed => {
                 // A network hiccup at launch must not look like «no
                 // updates»: say so in the log instead of staying silent.
                 let u = crate::i18n::ui(&lang);
