@@ -168,16 +168,23 @@ fn fetch_zip(dir: &std::path::Path) -> Result<usize, String> {
             .arg(&url)
             .spawn()
             .map_err(|e| e.to_string())?;
-        loop {
+        let status = loop {
             match child.try_wait() {
-                Ok(Some(s)) if s.success() => break,
-                Ok(Some(_)) => break,
+                Ok(Some(s)) => break s,
                 Ok(None) => {}
                 Err(e) => return Err(e.to_string()),
             }
             let done = std::fs::metadata(&zip).map(|m| m.len()).unwrap_or(0) as usize;
             send_stage(Stage::Download(done, size));
             std::thread::sleep(std::time::Duration::from_millis(150));
+        };
+        // A failed or truncated download must retry: a short file still
+        // starts with the PK magic, so the magic check alone is not enough.
+        let got = std::fs::metadata(&zip).map(|m| m.len()).unwrap_or(0) as usize;
+        if !status.success() || (size > 0 && got != size) {
+            last = format!("download failed ({got}/{size} bytes)");
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            continue;
         }
         // A 404 body ("Not Found") is not a zip: the asset was replaced
         // between the API call and the download — retry with a fresh URL.
