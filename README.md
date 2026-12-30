@@ -40,7 +40,7 @@
   мгновенно даже на слабом железе.
 - ГПУ участвует только в отрисовке интерфейса (виджет, пузырь, меню) — на
   качество распознавания не влияет.
-- exe собран под x86_64; на Windows-on-ARM работает через эмуляцию.
+- exe собран под x86_64, нужна Windows 10 или 11; на Windows-on-ARM работает через эмуляцию.
 
 ## 🤔 Почему ещё одна диктовка?
 
@@ -70,6 +70,7 @@
 | Переместить виджет | Перетащить мышкой (позиция сохраняется) |
 | Консоль отладки | `Ctrl+Shift+D` |
 | Трей | ЛКМ — показать/скрыть виджет; двойной клик / ПКМ — меню |
+| Закрыть меню | `Esc` или ✕ в шапке |
 | Свернуть в трей | Кнопка «Скрыть виджет» в меню |
 
 ## ⚙️ Настройки меню
@@ -96,7 +97,7 @@
 2. Запусти `EasyVoice2Text.exe`.
 3. Модель (~39 MB) лежит в папке `models\` рядом с exe и едет в архиве релиза — приложение ищет их при старте.
 
-Первый запуск определяет язык системы (рус ↔ англ) и строит список языков по наличию `.tzf`-паков в `models\`.
+Первый запуск определяет язык системы (рус ↔ англ) и строит список языков по наличию `.tzf`-паков в `models\`. Если паки потерялись или побиты — вместо окна сообщение-диалог с подсказкой.
 
 ## 📄 CLI
 
@@ -138,6 +139,7 @@ cargo clippy --release -- -D warnings
 - Пакеты языков кэшируются; скан `models\` повторяется при каждом открытии меню — pack, уроненный на лету, появится сразу.
 - Иконки: трей и окно виджета — один общий DIB через `CreateIconIndirect` (32 px, создаётся один раз за жизнь); иконка exe — отдельный ресурс `.ico` (16–256 px).
 - `EV2T_LOG=1` при запуске включает stderr-логгер: жизненный цикл окон eframe/egui (создание/уничтожение viewports) виден в перенаправленном stderr — удобно для отладки окон.
+- Сеть нужна только проверке обновлений (GitHub API); диктовка целиком локальная — ни звук, ни текст не уходят наружу.
 - Автостоп пишет в консоль фактическую паузу и событие, которым дедлайн продлён в последний раз (`autostop: X.X s since last voice, armed by 'level|words|eou'`).
 - Полная история изменений по версиям — в [CHANGELOG.md](CHANGELOG.md).
 
@@ -191,7 +193,7 @@ folder — done.
   even on weak hardware.
 - The GPU only draws the UI (widget, bubble, menu) — it does not affect
   recognition quality.
-- The exe is built for x86_64; on Windows-on-ARM it runs through emulation.
+- The exe is built for x86_64 and needs Windows 10 or 11; on Windows-on-ARM it runs through emulation.
 
 ## 🤔 Why yet another dictation app?
 
@@ -221,6 +223,7 @@ language packs out of the box.
 | Move the widget | Drag it with the mouse (position is saved) |
 | Debug console | `Ctrl+Shift+D` |
 | Tray | Left-click — show/hide the widget; double-click / right-click — menu |
+| Close the menu | `Esc` or ✕ in the header |
 | Collapse to tray | «Hide widget» button in the menu |
 
 ## ⚙️ Menu settings
@@ -247,7 +250,7 @@ language packs out of the box.
 2. Run `EasyVoice2Text.exe`.
 3. The model (~39 MB) lives in the `models\` folder next to the exe and ships inside the release archive; the app locates it at startup.
 
-The first run detects the system language (rus ↔ eng) and builds the language list from the `.tzf` packs present in `models\`.
+The first run detects the system language (rus ↔ eng) and builds the language list from the `.tzf` packs present in `models\`. Lost or broken packs open a message box instead of the widget.
 
 ## 📄 CLI
 
@@ -289,6 +292,7 @@ cargo clippy --release -- -D warnings
 - Language packs are cached; the `models\` scan repeats on every menu open — a pack dropped in on the fly shows up immediately.
 - Icons: the tray and the widget window share one DIB via `CreateIconIndirect` (32 px, created once per lifetime); the exe icon is a separate `.ico` resource (16–256 px).
 - `EV2T_LOG=1` at launch installs a stderr logger: the eframe/egui window lifecycle (viewport creation/destruction) becomes visible on a redirected stderr — handy for window debugging.
+- The network is only used for update checks (GitHub API); dictation is fully local — no audio or text ever leaves the machine.
 - The autostop logs its actual pause and the event that last extended the deadline (`autostop: X.X s since last voice, armed by 'level|words|eou'`).
 - Full per-version change history lives in [CHANGELOG.md](CHANGELOG.md).
 
