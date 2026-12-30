@@ -19,12 +19,12 @@ fn cmd(prog: &str) -> Command {
 const API: &str = "https://api.github.com/repos/DozdikD/EasyVoice2Text/releases/latest";
 
 /// Channel sender installed by main(): check workers report newer-release
-/// tags through it (an empty string means "up to date" for manual checks).
+/// tags through it; a failed check logs inside the worker instead.
 static UPDATE_TX: std::sync::Mutex<Option<mpsc::Sender<String>>> =
     std::sync::Mutex::new(None);
 
 pub fn install_tx(tx: mpsc::Sender<String>) {
-    *UPDATE_TX.lock().unwrap() = Some(tx);
+    *UPDATE_TX.lock().unwrap_or_else(|e| e.into_inner()) = Some(tx);
 }
 
 /// One step of the update pipeline, reported to the status window.
@@ -46,11 +46,11 @@ static STATUS_TX: std::sync::Mutex<Option<mpsc::Sender<Stage>>> =
     std::sync::Mutex::new(None);
 
 pub fn install_status_tx(tx: mpsc::Sender<Stage>) {
-    *STATUS_TX.lock().unwrap() = Some(tx);
+    *STATUS_TX.lock().unwrap_or_else(|e| e.into_inner()) = Some(tx);
 }
 
 pub fn send_stage(s: Stage) {
-    if let Some(tx) = STATUS_TX.lock().unwrap().clone() {
+    if let Some(tx) = STATUS_TX.lock().unwrap_or_else(|e| e.into_inner()).clone() {
         let _ = tx.send(s);
     }
 }
@@ -99,11 +99,11 @@ pub fn check() -> Option<String> {
     (new > cur).then_some(tag)
 }
 
-/// Run a check on a worker thread. `manual` reports "up to date" too (an
-/// empty tag), so the manual button always gets a log answer; the launch
-/// check stays silent when everything is fresh.
-pub fn spawn_check(manual: bool) {
-    let tx = UPDATE_TX.lock().unwrap().clone();
+/// Run a check on a worker thread. A newer tag goes to the UI (toast +
+/// green badge); a failed check logs the error itself, so the worker never
+/// stays silent.
+pub fn spawn_check(lang: String) {
+    let tx = UPDATE_TX.lock().unwrap_or_else(|e| e.into_inner()).clone();
     std::thread::spawn(move || {
         match check() {
             Some(tag) => {
@@ -111,12 +111,12 @@ pub fn spawn_check(manual: bool) {
                     let _ = tx.send(tag);
                 }
             }
-            None if manual => {
-                if let Some(tx) = tx {
-                    let _ = tx.send(String::new());
-                }
+            None => {
+                // A network hiccup at launch must not look like «no
+                // updates»: say so in the log instead of staying silent.
+                let u = crate::i18n::ui(&lang);
+                crate::app::log_line(u.upd_check_err);
             }
-            None => {}
         }
     });
 }
@@ -214,7 +214,7 @@ fn fetch_zip(dir: &std::path::Path) -> Result<usize, String> {
 /// new build through a delayed cmd start, so the single-instance mutex is
 /// free by the time the child checks it. Blocks for the whole transfer —
 /// the caller runs it on a worker thread.
-pub fn apply(_tag: &str) -> Result<(), String> {
+pub fn apply(_tag: &str, lang: &str) -> Result<(), String> {
     let dir = std::env::temp_dir().join("EasyVoice2Text-update");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -243,9 +243,12 @@ pub fn apply(_tag: &str) -> Result<(), String> {
     std::fs::rename(&exe, &old).map_err(|e| e.to_string())?;
     if let Err(e) = std::fs::copy(&new_exe, &exe) {
         // Broken swap: put the old exe back so the app is not left without
-        // a body (the rename above already freed the original path).
-        let _ = std::fs::rename(&old, &exe);
-        return Err(e.to_string());
+        // a body (the rename above already freed the original path). If the
+        // rollback fails too, report both errors.
+        return Err(match std::fs::rename(&old, &exe) {
+            Ok(()) => format!("copy failed: {e}"),
+            Err(e2) => format!("copy failed: {e}; rollback failed: {e2}"),
+        });
     }
     // Models live next to the exe; refresh them from the archive too.
     let models = dir.join("models");
@@ -255,8 +258,17 @@ pub fn apply(_tag: &str) -> Result<(), String> {
         let dst = parent.join("models");
         let _ = std::fs::create_dir_all(&dst);
         if let Ok(rd) = std::fs::read_dir(&models) {
+            // A locked file (antivirus, preview) would leave the old models
+            // in place; count the misses so the log can say so.
+            let mut missed = 0usize;
             for e in rd.flatten() {
-                let _ = std::fs::copy(e.path(), dst.join(e.file_name()));
+                if std::fs::copy(e.path(), dst.join(e.file_name())).is_err() {
+                    missed += 1;
+                }
+            }
+            if missed > 0 {
+                let u = crate::i18n::ui(lang);
+                crate::app::log_line(&crate::i18n::fill(u.upd_models_miss, &[&missed]));
             }
         }
     }

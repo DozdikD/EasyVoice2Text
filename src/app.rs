@@ -460,13 +460,20 @@ pub fn log_line(s: &str) {
     // Route through the channel once installed: log_line is also called
     // from the hook thread (tray events, icon errors), and log_hist has a
     // single owner — the UI thread, which folds `log_rx` in logic().
-    let tx = LOG_TX.lock().unwrap();
+    let tx = LOG_TX.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(tx) = tx.as_ref() {
         let _ = tx.send(s.to_string());
         return;
     }
     drop(tx);
-    push_hist(&mut app().log_hist, s.to_string());
+    // Before App::new installs the pointer (startup model loads log here),
+    // the thread-local is still null and nobody owns the history yet:
+    // drop the line instead of dereferencing null.
+    let ptr = APP.with(|c| c.get());
+    if ptr.is_null() {
+        return;
+    }
+    push_hist(&mut unsafe { &mut *ptr }.log_hist, s.to_string());
 }
 
 fn push_hist(hist: &mut Vec<String>, s: String) {
@@ -568,10 +575,11 @@ pub fn do_update(a: &mut App) {
     };
     let u = crate::i18n::ui(&a.settings.lang);
     log_line(&crate::i18n::fill(u.update_start, &[&tag]));
+    let lang = a.settings.lang.clone();
     // The status window appears right away; the worker reports each stage.
     a.upd_status = Some(crate::update::Stage::Download(0, 0));
     std::thread::spawn(move || {
-        match crate::update::apply(&tag) {
+        match crate::update::apply(&tag, &lang) {
             Ok(()) => std::process::exit(0),
             Err(e) => {
                 log_line(&crate::i18n::fill(u.update_err, &[&e]));
@@ -916,17 +924,13 @@ impl eframe::App for VoiceApp {
         }
 
         // Update check result (worker thread): a newer tag arms the toast
-        // and the green menu badge; an empty tag answers a manual check.
+        // and the green menu badge; a failed check logged inside the worker.
         while let Ok(tag) = self.app.update_rx.try_recv() {
             let u = crate::i18n::ui(&self.app.settings.lang);
-            if tag.is_empty() {
-                log_line(u.update_uptodate);
-            } else {
-                log_line(&crate::i18n::fill(u.update_log, &[&tag]));
-                self.app.update = Some(tag);
-                self.app.update_toast_until =
-                    Some(Instant::now() + Duration::from_secs(20));
-            }
+            log_line(&crate::i18n::fill(u.update_log, &[&tag]));
+            self.app.update = Some(tag);
+            self.app.update_toast_until =
+                Some(Instant::now() + Duration::from_secs(20));
             ctx.request_repaint();
         }
         // Update-pipeline stages: drive the status window (download %,
@@ -1177,7 +1181,12 @@ impl eframe::App for VoiceApp {
         // once a second so the theme poll above keeps running when nothing
         // repaints.
         let animating = self.app.spawn_at.is_some()
+            || self.app.collapse_at.is_some()
             || self.app.menu_at.is_some()
+            || self
+                .app
+                .preview_until
+                .is_some_and(|t| std::time::Instant::now() < t)
             || ((self.app.rec_fade > 0.02) != (self.app.mode() == Mode::Recording))
             || (self.app.settings.hint_enabled && !self.app.hint_done)
             || self.app.welcome_at.is_some();

@@ -3,7 +3,7 @@
 //! (clamped), and once the text overflows the card the view sticks to the
 //! bottom so the newest words stay visible.
 
-use egui::{Color32, Context, Pos2, Vec2, ViewportBuilder};
+use egui::{Color32, Context, Pos2, Vec2, ViewportBuilder, ViewportCommand};
 
 use crate::app::App;
 use crate::ui::shared::{fit_height, glass_tint, screen_rect_pt, widget_rect};
@@ -19,10 +19,14 @@ const MAX_H: f32 = 220.0;
 
 pub fn draw_bubble(a: &mut App, ctx: &Context) {
     // The update status window owns the screen while an update runs; the
-    // bubble must not float over it.
+    // bubble must not float over it. Hide via the viewport command, not a
+    // bare return: the viewport keeps its last frame otherwise.
     if a.upd_status.is_some() {
+        ctx.send_viewport_cmd_to(bubble_vp(), ViewportCommand::Visible(false));
         return;
     }
+    // Back from a hidden status window: make sure the viewport is shown.
+    ctx.send_viewport_cmd_to(bubble_vp(), ViewportCommand::Visible(true));
     // Anchor next to the widget window.
     let wr = widget_rect(ctx);
     let sr = screen_rect_pt(ctx);

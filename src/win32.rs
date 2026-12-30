@@ -808,7 +808,12 @@ unsafe extern "system" fn tray_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 TRAY_PEND.store(false, std::sync::atomic::Ordering::Relaxed);
                 TRAY_MENU.store(true, std::sync::atomic::Ordering::Relaxed);
             }
-            WM_RBUTTONUP => TRAY_MENU.store(true, std::sync::atomic::Ordering::Relaxed),
+            // The right click opens the menu; cancel a pending single-click
+            // toggle, or one gesture would fire both actions.
+            WM_RBUTTONUP => {
+                TRAY_PEND.store(false, std::sync::atomic::Ordering::Relaxed);
+                TRAY_MENU.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
             _ => {}
         }
         wake_ui();

@@ -160,9 +160,10 @@ fn main() {
             // the window; a newer release lands as a toast + menu badge.
             {
                 let ctx = cc.egui_ctx.clone();
+                let lang = a.settings.lang.clone();
                 std::thread::spawn(move || {
                     std::thread::sleep(std::time::Duration::from_secs(2));
-                    crate::update::spawn_check(false);
+                    crate::update::spawn_check(lang);
                     // The check worker reports through the channel; nudge
                     // the UI so the toast appears without waiting a frame.
                     ctx.request_repaint();
