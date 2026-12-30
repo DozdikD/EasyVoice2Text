@@ -78,6 +78,8 @@
 - **Звук** — тихие клики на старт и стоп записи (синтезируются, без файлов).
 - **Микрофон** — системный по умолчанию или любой обнаруженный устройство; отключённая гарнитура не исчезает из списка, а показывается отдельной строкой.
 - **Чувствительность микрофона** — ползунок 0-100% (по умолчанию 50%): двигает сразу оба фильтра «это голос» — порог сырого уровня и вероятность VAD. Влево — шумные комнаты (строже), вправо — тихие микрофоны (мягче).
+- **Активация голосом** — запись начинается сама, как только слышно устойчивую речь: без хоткея и удержания. Старт по 150 мс голоса выше порога (паузы до 120 мс не сбрасывают), pre-roll 0.7 с прикрывает начало фразы, кулдаун 1 с не даёт хвосту перезапустить запись. Два стука по столу подряд тоже стартуют запись (tap-to-start — фича). Ползунок чувствительности двигает и порог активации. Пока режим включён, хоткей и PTT молчат; клик по виджету остаётся ручным резервом.
+- **Длина записи** — кап 1 / 3 / 5 / 10 мин или ∞ (по умолчанию 3 мин). Строка видна только в сценарии «говори бесконечно»: активация голосом вкл + автоостоп выкл. С включённым автоостопом действует безопасный кап 90 с — бесконечный поток звука запись не затянет.
 - **Автозапуск с Windows** — тумблер пишет путь к exe в автозагрузку (HKCU `Run`; перенёс сборку — просто переключи, запись обновится).
 - **Свернуть в трей** — виджет исчезает, иконка остаётся в трее.
 - **Подсказка жестов** — тултип с жестами при запуске (висит 5 с или пока не кликнешь).
@@ -220,6 +222,8 @@ language packs out of the box.
 - **Sound** — quiet clicks on recording start and stop (synthesized, no files).
 - **Microphone** — the system default or any detected device; a disconnected headset does not vanish from the list but is shown as a separate row.
 - **Mic sensitivity** — a 0-100% slider (default 50%) that moves both "counts as voice" gates at once: the raw level threshold and the VAD probability. Left = noisy rooms (stricter), right = quiet mics (more lenient).
+- **Voice activation** — a recording starts by itself as soon as sustained speech is heard: no hotkey, no holding. The trigger fires on 150 ms of above-gate voice (pauses up to 120 ms do not reset it), a 0.7 s pre-roll keeps the first word, and a 1 s cooldown stops the phrase's own tail from re-triggering it. Two desk taps in a row start a recording too (tap-to-start is a feature). The mic sensitivity slider moves the trigger gate too. While the mode is on, the hotkey and PTT are muted; the widget click remains the manual reserve.
+- **Recording length** — a 1 / 3 / 5 / 10 min or unlimited (∞) cap (default 3 min). The row appears only for the talk-forever scenario: voice activation on with autostop off. With autostop on a fixed 90 s safety cap applies — a never-ending stream of sound cannot stretch a recording forever.
 - **Start with Windows** — the toggle writes the exe path to autostart (HKCU `Run`; moved the build — just flip the toggle, the entry updates).
 - **Collapse to tray** — the widget disappears, the icon stays in the tray.
 - **Gestures hint** — a tooltip with gestures at launch (shows for 5 s or until you click).

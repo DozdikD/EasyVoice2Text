@@ -2,6 +2,27 @@
 
 All notable changes to this project, tagged in git (`vX.Y.Z`).
 
+## [1.4.0] - 2026-12-30
+
+- **Voice activation** («Активация голосом»): a recording starts by itself
+  when sustained speech is heard — no hotkey, no push-to-talk. The trigger
+  counts above-gate audio samples (150 ms at 16 kHz) with a 120 ms pause
+  budget, so phrases with gaps still fire while a single desk tap does not;
+  stacked taps (two taps within the budget) start a recording too —
+  tap-to-start is a feature. The mic sensitivity slider moves the trigger
+  gate too. A 0.7 s pre-roll keeps the first word from being clipped and a
+  1 s cooldown stops the phrase's own tail from re-triggering the recording.
+  While the mode is on, the record hotkey and PTT are muted; the widget
+  click remains the manual reserve, and the launch hint says «Говори —
+  запишется само».
+- **Recording length cap** («Длина записи»): 1 / 3 / 5 / 10 min or unlimited
+  (∞), default 3 min. The row appears only for the talk-forever scenario —
+  voice activation on with autostop off. Voice activation + autostop keeps a
+  fixed 90 s safety cap so a never-ending stream of sound cannot stretch a
+  recording forever; hotkey/PTT recordings are uncapped.
+- Defaults now match the tuned setup: 5 s autostop pause, 1 s custom pause,
+  theme follows the OS (hotkey stays Shift+Z).
+
 ## [1.3.0] - 2026-12-30
 
 - Mic sensitivity slider in the settings menu (0-100%, default 50% = old
