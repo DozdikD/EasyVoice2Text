@@ -1497,14 +1497,17 @@ impl eframe::App for VoiceApp {
                 .app
                 .preview_until
                 .is_some_and(|t| std::time::Instant::now() < t)
-            || ((self.app.rec_fade > 0.02) != (self.app.mode() == Mode::Recording))
-            // The hint timer and the toast deadline only advance inside ui
-            // passes — a hidden root (tray) runs none, so polling for them
-            // there would burn 16 ms frames with nothing to animate. The
-            // status window above is a SEPARATE viewport that stays up
-            // while the root hides, so it keeps its own ungated cadence.
+            // The recording fade, the hint timer and the toast deadline
+            // only advance inside ui passes — a hidden root (tray) runs
+            // none, so polling for them there would burn 16 ms frames
+            // with nothing to animate (the fade would freeze mid-value
+            // forever and keep the poll at frame rate until restore).
+            // The status window below is a SEPARATE viewport that stays
+            // up while the root hides, so it keeps its own ungated
+            // cadence.
             || ((self.app.settings.overlay_visible || self.app.mode() == Mode::Recording)
-                && ((self.app.settings.hint_enabled && !self.app.hint_done)
+                && ((self.app.rec_fade > 0.02) != (self.app.mode() == Mode::Recording)
+                    || (self.app.settings.hint_enabled && !self.app.hint_done)
                     || self
                         .app
                         .update_toast_until

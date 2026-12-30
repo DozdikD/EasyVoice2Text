@@ -191,11 +191,24 @@ pub fn send_ctrl_v() -> u32 {
                 key(VK_CONTROL, KEYEVENTF_KEYUP),
             ]
         };
-        SendInput(
+        let n = SendInput(
             inputs.len() as u32,
             inputs.as_ptr(),
             std::mem::size_of::<INPUT>() as i32,
-        )
+        );
+        // Partial injection (rare: the input queue was momentarily full):
+        // the missing events are lost, which would leave a stuck Ctrl or
+        // a dropped V. One retry of the whole batch; worst case the V
+        // lands twice, which beats a stuck modifier.
+        if (n as usize) < inputs.len() {
+            SendInput(
+                inputs.len() as u32,
+                inputs.as_ptr(),
+                std::mem::size_of::<INPUT>() as i32,
+            )
+        } else {
+            n
+        }
     }
 }
 
@@ -743,6 +756,12 @@ pub fn start_hook_thread(app_ptr: AppPtr, tx: mpsc::Sender<(u32, Modifiers)>, ct
         let mut tick = 0u32;
         loop {
             while unsafe { PeekMessageW(&mut msg, HWND::default(), 0, 0, PM_REMOVE) } > 0 {
+                if msg.message == WM_QUIT {
+                    // Nothing posts WM_QUIT today (the thread is detached
+                    // and dies with the process); the break only matters
+                    // once a graceful shutdown wants to join this thread.
+                    return;
+                }
                 unsafe {
                     TranslateMessage(&msg);
                     DispatchMessageW(&msg);

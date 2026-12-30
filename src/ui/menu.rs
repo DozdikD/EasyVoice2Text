@@ -5,7 +5,7 @@
 
 use egui::{Color32, Context, Pos2, Vec2, ViewportBuilder, ViewportCommand};
 
-use crate::app::{start_capture, App};
+use crate::app::{start_capture, App, Mode};
 use crate::audio;
 use crate::settings::{CAP_CHOICES_SECS, GRACE_CHOICES_MS, CUSTOM_GRACE_SECS};
 use crate::ui::shared::*;
@@ -791,10 +791,19 @@ fn menu_body(a: &mut App, ui: &mut egui::Ui, ctx: &Context, close: &mut bool) {
     }
     if menu_button(ui, if hide { u.hide_mic } else { u.show_mic }) {
         *close = true;
+        // While dictating the disc stays visible even when the SETTING
+        // says hidden — the same contract the tray toggle and the vis-sync
+        // path enforce (right-click target for the menu). Hiding mid-
+        // dictation collapses the menu/console only.
+        let rec = a.mode() == Mode::Recording;
+        // Was the disc actually on screen before this click? A show that
+        // follows a mid-dictation hide must NOT replay the spawn slide:
+        // the window never left its resting spot.
+        let was_visible = a.settings.overlay_visible || rec;
         a.settings.overlay_visible = !hide;
         a.settings.save();
         // Collapse to the tray: the console hides with the widget.
-        set_widget_visible(ctx, !hide);
+        set_widget_visible(ctx, !hide || rec);
         set_log_visible(ctx, !hide);
         if hide {
             // The root hides this very frame and eframe runs no further
@@ -809,7 +818,9 @@ fn menu_body(a: &mut App, ui: &mut egui::Ui, ctx: &Context, close: &mut bool) {
             // The toast's expiry check lives in the root's ui pass: with
             // the root hidden it never runs and the toast window would
             // hang on screen. draw_update_toast re-shows/re-arms it on
-            // restore (the shown flag decides).
+            // restore (the shown flag decides). Mid-dictation the root
+            // stays visible and draw_update_toast re-shows it next frame
+            // anyway — the command is harmless there.
             if crate::win32::glass_window_exists("v2t_upd") {
                 crate::ui::widget::hide_update_toast(ctx);
             }
@@ -818,7 +829,8 @@ fn menu_body(a: &mut App, ui: &mut egui::Ui, ctx: &Context, close: &mut bool) {
         }
         // Restoring plays the spawn animation like the tray toggle does;
         // the resting spot comes from the collapse preset or a capture.
-        if !hide {
+        // Skipped when the disc never left (mid-dictation hide/show).
+        if !hide && !was_visible {
             a.spawn_at = Some(std::time::Instant::now());
             a.spawn_arm = 0;
         }

@@ -746,6 +746,17 @@ pub fn draw_update_toast(a: &mut App, ctx: &Context) {
         hide();
         return;
     };
+    // Root hidden (collapsed to the tray): show nothing. This runs AFTER
+    // draw_menu in the same frame, so without this gate the hide_mic
+    // path's hide would be overwritten by a Visible(true) below
+    // (last-write-wins) and the toast would orphan on screen — and its
+    // visibility would keep the hidden root's full pass alive, burning
+    // frame rate until the deadline. The re-arm branch below hands the
+    // toast a fresh window on restore instead.
+    if !(a.settings.overlay_visible || a.mode() == Mode::Recording) {
+        hide();
+        return;
+    }
     let until = match a.update_toast_until {
         Some(t) => t,
         None => {

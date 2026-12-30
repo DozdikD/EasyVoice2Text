@@ -66,7 +66,11 @@ fn curl(args: &[&str]) -> Option<String> {
 /// "vX.Y.Z" (the v is optional) into a comparable tuple; None on junk.
 fn ver(s: &str) -> Option<(u32, u32, u32)> {
     // Both cases: a tag written "V1.2.0" must not fail the whole check.
-    let mut p = s.trim().trim_start_matches(['v', 'V']).split('.');
+    // A pre-release suffix ("1.6.0-rc1") rides on the last component:
+    // strip it BEFORE parsing, or "0-rc1" fails to parse and reads as 0 —
+    // an rc of the current version would then look OLDER than the release.
+    let s = s.trim().split('-').next().unwrap_or("");
+    let mut p = s.trim_start_matches(['v', 'V']).split('.');
     let a = p.next()?.trim().parse().ok()?;
     let b = p.next()?.trim().parse().ok()?;
     // A two-component tag ("v1.6") reads as .0: failing the whole check

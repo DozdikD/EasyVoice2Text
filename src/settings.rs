@@ -344,7 +344,10 @@ impl Settings {
             self.custom_grace_ms,
             self.grace_choice,
             self.lang,
-            self.mic.as_deref().unwrap_or(""),
+            // The ini is line-oriented: a device name carrying \n/\r
+            // (some Bluetooth headsets) would split the value in two and
+            // the load would silently lose the tail.
+            self.mic.as_deref().unwrap_or("").replace(['\n', '\r'], " "),
             self.mic_sens,
             self.overlay_x.map(|x| x.to_string()).unwrap_or_default(),
             self.overlay_y.map(|y| y.to_string()).unwrap_or_default(),

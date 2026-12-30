@@ -5,7 +5,7 @@
 
 use egui::{Color32, Context, Pos2, Vec2, ViewportBuilder, ViewportCommand};
 
-use crate::app::App;
+use crate::app::{App, Mode};
 use crate::ui::shared::{fit_height, glass_tint, screen_rect_pt, widget_rect};
 use crate::win32::BUBBLE_TITLE;
 
@@ -40,6 +40,19 @@ pub fn draw_bubble(a: &mut App, ctx: &Context) {
         // an untitled state that the status window's nested pass emits as
         // a titleless window every update frame (same class as
         // set_hint_visible's guard).
+        if crate::win32::glass_window_exists(BUBBLE_TITLE) {
+            ctx.send_viewport_cmd_to(bubble_vp(), ViewportCommand::Visible(false));
+        }
+        return;
+    }
+    // Root hidden (collapsed to the tray): the bubble must not float
+    // orphaned while the root renders no frames — its own visibility
+    // would keep the hidden root's pass alive. The welcome timer and
+    // the live transcription freeze with it and resume on restore. A
+    // dictation never hits this branch: mid-recording the root stays
+    // visible by contract (tray toggle / hide-mic keep it as the
+    // right-click target).
+    if !(a.settings.overlay_visible || a.mode() == Mode::Recording) {
         if crate::win32::glass_window_exists(BUBBLE_TITLE) {
             ctx.send_viewport_cmd_to(bubble_vp(), ViewportCommand::Visible(false));
         }
