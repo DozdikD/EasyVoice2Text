@@ -661,39 +661,37 @@ fn menu_body(a: &mut App, ui: &mut egui::Ui, ctx: &Context, close: &mut bool) {
         ));
     }
     // --- Update (GitHub releases) ---
-    // The green badge appears when the launch check (or a manual one) found
-    // a newer release; clicking either the button or the badge applies it.
-    // With no update known the button runs a manual check instead.
+    // A real button like all the others; when a newer release is known a
+    // green "new version" pill is painted inside its right edge (the whole
+    // button is the click target). Without an update the button runs a
+    // manual check instead.
     let has_upd = a.update.is_some();
-    let clicked = egui::Frame::new()
-        .fill(ui.visuals().widgets.noninteractive.bg_fill)
-        .stroke(ui.visuals().widgets.noninteractive.bg_stroke)
-        .corner_radius(ui.visuals().widgets.noninteractive.corner_radius)
-        .inner_margin(egui::Margin::symmetric(12, 8))
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.add_space(4.0);
-                ui.label(egui::RichText::new(u.update).size(14.0));
-                if has_upd {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        egui::Frame::new()
-                            .fill(Color32::from_rgb(35, 134, 54))
-                            .corner_radius(egui::CornerRadius::same(10))
-                            .inner_margin(egui::Margin::symmetric(10, 4))
-                            .show(ui, |ui| {
-                                ui.label(
-                                    egui::RichText::new(u.update_badge)
-                                        .size(12.0)
-                                        .color(Color32::WHITE),
-                                );
-                            });
-                    });
-                }
-            });
-        })
-        .response
-        .clicked();
-    if clicked {
+    let resp = ui.add_sized(
+        egui::vec2(ui.available_width(), 34.0),
+        egui::Button::new(u.update),
+    );
+    if has_upd {
+        let galley = ui.painter().layout_no_wrap(
+            u.update_badge.to_string(),
+            egui::FontId::proportional(12.0),
+            Color32::WHITE,
+        );
+        let size = galley.size();
+        let pad = egui::vec2(10.0, 4.0);
+        let pill = egui::vec2(size.x + 2.0 * pad.x, size.y + 2.0 * pad.y);
+        let r = resp.rect;
+        let center = egui::pos2(r.max.x - 8.0 - pill.x / 2.0, r.center().y);
+        let pr = egui::Rect::from_center_size(center, pill);
+        ui.painter().rect(
+            pr,
+            egui::CornerRadius::same(10),
+            Color32::from_rgb(35, 134, 54),
+            egui::Stroke::NONE,
+            egui::StrokeKind::Middle,
+        );
+        ui.painter().galley(pr.min + pad, galley, Color32::WHITE);
+    }
+    if resp.clicked() {
         if has_upd {
             crate::app::do_update(a);
         } else {
