@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use global_hotkey::hotkey::{Code, HotKey};
+use global_hotkey::hotkey::{Code, HotKey, Modifiers};
 
 /// Grace period after an end-of-turn signal before we stop on our own.
 pub const GRACE_DEFAULT_MS: u64 = 5000;
@@ -79,7 +79,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            hotkey: HotKey::new(None, Code::Backquote),
+            hotkey: HotKey::new(Some(Modifiers::SHIFT), Code::KeyZ),
             ptt: false,
             autostop: true,
             sounds: true,
