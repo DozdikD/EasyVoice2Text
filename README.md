@@ -9,16 +9,35 @@
 
 **Голосовая диктовка для Windows и OpenCode TUI**
 
-Нажал хоткей (или кликнул по виджету) → говоришь → текст сам вставляется в активное окно.
+Нажал хоткей, кликнул по виджету — или просто заговорил → текст сам вставляется в активное окно.
 Всё локально: [tinyasr](https://github.com/dkaraush/tinyasr), без облака и без сетевых задержек.
 
 [![Release](https://img.shields.io/github/v/release/DozdikD/EasyVoice2Text?style=for-the-badge&color=1f6feb)](https://github.com/DozdikD/EasyVoice2Text/releases)
+[![Скачать](https://img.shields.io/badge/%D0%A1%D0%BA%D0%B0%D1%87%D0%B0%D1%82%D1%8C-latest-2ea44f?style=for-the-badge&logo=github)](https://github.com/DozdikD/EasyVoice2Text/releases/latest)
 ![License: MIT](https://img.shields.io/badge/License-MIT-6e7681?style=for-the-badge)
 ![Rust](https://img.shields.io/badge/Rust-1.101-dea58f?style=for-the-badge&logo=rust&logoColor=white)
 
 ![демо](models/demo.gif)
 
 </div>
+
+---
+
+## Содержание
+
+- [🪶 Малый вес — большой плюс](#-малый-вес--большой-плюс)
+- [🖥️ На каком железе](#-на-каком-железе)
+- [🤔 Почему ещё одна диктовка?](#-почему-ещё-одна-диктовка)
+- [⚡ Как это работает](#-как-это-работает)
+- [🖱️ Жесты и управление](#-жесты-и-управление)
+- [⚙️ Настройки меню](#-настройки-меню)
+- [🚀 Установка](#-установка)
+- [📄 CLI](#-cli)
+- [🧰 Сборка из исходников](#-сборка-из-исходников)
+- [📁 Файлы и хранение](#-файлы-и-хранение)
+- [⚠️ Известные ограничения](#-известные-ограничения)
+- [🧩 Заметки](#-заметки)
+- [📄 Лицензия](#-лицензия)
 
 ---
 
@@ -75,21 +94,40 @@
 
 ## ⚙️ Настройки меню
 
-- **Язык модели** — English / Русский / Українська. Языки берутся из пакетов в папке `models\` рядом с exe: имена файлов = коды языков (`en-ru-uk.tzf` → коды `en`, `ru`, `uk`).
+Группы зеркалят секции самого меню.
+
+**Запись**
+
+- **Активация голосом** — запись начинается сама, как только слышно устойчивую речь: без хоткея и удержания. Старт по 100 мс голоса выше порога (паузы до 120 мс не сбрасывают), pre-roll 0.7 с прикрывает начало фразы, кулдаун 1 с не даёт хвосту перезапустить запись. Два стука по столу подряд тоже стартуют запись (tap-to-start — фича). Ползунок чувствительности двигает и порог активации. Пока режим включён, хоткей и PTT молчат; клик по виджету остаётся ручным резервом.
 - **Хоткей** — захват почти любой клавиши: буквы, цифры, пунктуация, Space / Enter / Esc, стрелки, PageUp/Down, Home/End, Insert/Delete, PrintScreen, F5…F24, numpad и его операторы.
-- **Тема** — тёмная/светлая (фоллоуит системную, переключается вручную).
 - **Push-to-talk** — запись по удержанию хоткея вместо переключения.
 - **Автоостоп по тишине** — пресеты паузы 2 / 5 / 10 с + свой интервал 1–60 с.
 - **Звук** — тихие клики на старт и стоп записи (синтезируются, без файлов).
+
+**Длина записи**
+
+- **Длина записи** — кап 1 / 3 / 5 / 10 мин или ∞ (по умолчанию 3 мин). Строка видна только в сценарии «говори бесконечно»: активация голосом вкл + автоостоп выкл. С включённым автоостопом действует безопасный кап 90 с — бесконечный поток звука запись не затянет.
+
+**Язык**
+
+- **Язык модели** — English / Русский / Українська. Языки берутся из пакетов в папке `models\` рядом с exe: имена файлов = коды языков (`en-ru-uk.tzf` → коды `en`, `ru`, `uk`).
+- **Язык интерфейса** — следует за языком модели: `ru` → русский, все остальные коды → английский; при первом запуске берётся системная локаль.
+
+**Тема**
+
+- **Тема** — тёмная/светлая (фоллоуит системную, переключается вручную).
+
+**Микрофон**
+
 - **Микрофон** — системный по умолчанию или любой обнаруженный устройство; отключённая гарнитура не исчезает из списка, а показывается отдельной строкой.
 - **Чувствительность микрофона** — ползунок 0-100% (по умолчанию 50%): двигает сразу оба фильтра «это голос» — порог сырого уровня и вероятность VAD. Влево — шумные комнаты (строже), вправо — тихие микрофоны (мягче).
-- **Активация голосом** — запись начинается сама, как только слышно устойчивую речь: без хоткея и удержания. Старт по 100 мс голоса выше порога (паузы до 120 мс не сбрасывают), pre-roll 0.7 с прикрывает начало фразы, кулдаун 1 с не даёт хвосту перезапустить запись. Два стука по столу подряд тоже стартуют запись (tap-to-start — фича). Ползунок чувствительности двигает и порог активации. Пока режим включён, хоткей и PTT молчат; клик по виджету остаётся ручным резервом.
-- **Длина записи** — кап 1 / 3 / 5 / 10 мин или ∞ (по умолчанию 3 мин). Строка видна только в сценарии «говори бесконечно»: активация голосом вкл + автоостоп выкл. С включённым автоостопом действует безопасный кап 90 с — бесконечный поток звука запись не затянет.
+
+**Окно**
+
 - **Обновления** — приложение сверяется с GitHub при запуске, потом каждые полчаса. Есть новее — тост «Новая версия vX.Y.Z» под виджетом (20 с) и зелёный бейдж на кнопке «Обновить»; клик скачивает zip с прогресс-баром, распаковывает, подменяет exe и перезапускает в новый билд. Нет обновления — кнопка серая: «Обновлений нет». Итог проверки виден в консоли отладки.
 - **Автозапуск с Windows** — тумблер пишет путь к exe в автозагрузку (HKCU `Run`; перенёс сборку — просто переключи, запись обновится).
 - **Свернуть в трей** — виджет исчезает, иконка остаётся в трее.
 - **Подсказка жестов** — тултип с жестами при запуске (висит 5 с или пока не кликнешь).
-- **Язык интерфейса** — следует за языком модели: `ru` → русский, все остальные коды → английский; при первом запуске берётся системная локаль.
 
 ## 🚀 Установка
 
@@ -162,16 +200,35 @@ cargo clippy --release -- -D warnings
 
 **Voice dictation for Windows and OpenCode TUI**
 
-Press the hotkey (or click the widget) → speak → the text pastes itself into the active window.
+Press the hotkey, click the widget — or just start talking → the text pastes itself into the active window.
 Everything is local: [tinyasr](https://github.com/dkaraush/tinyasr), no cloud, no network latency.
 
 [![Release](https://img.shields.io/github/v/release/DozdikD/EasyVoice2Text?style=for-the-badge&color=1f6feb)](https://github.com/DozdikD/EasyVoice2Text/releases)
+[![Download](https://img.shields.io/badge/Download-latest-2ea44f?style=for-the-badge&logo=github)](https://github.com/DozdikD/EasyVoice2Text/releases/latest)
 ![License: MIT](https://img.shields.io/badge/License-MIT-6e7681?style=for-the-badge)
 ![Rust](https://img.shields.io/badge/Rust-1.101-dea58f?style=for-the-badge&logo=rust&logoColor=white)
 
 ![demo](models/demo.gif)
 
 </div>
+
+---
+
+## Table of contents
+
+- [🪶 Small footprint — big plus](#-small-footprint--big-plus)
+- [🖥️ What hardware you need](#-what-hardware-you-need)
+- [🤔 Why yet another dictation app?](#-why-yet-another-dictation-app)
+- [⚡ How it works](#-how-it-works)
+- [🖱️ Gestures and controls](#-gestures-and-controls)
+- [⚙️ Menu settings](#-menu-settings)
+- [🚀 Installation](#-installation)
+- [📄 CLI](#-cli)
+- [🧰 Building from source](#-building-from-source)
+- [📁 Files and storage](#-files-and-storage)
+- [⚠️ Known limitations](#-known-limitations)
+- [🧩 Notes](#-notes)
+- [📄 License](#-license)
 
 ---
 
@@ -228,21 +285,40 @@ language packs out of the box.
 
 ## ⚙️ Menu settings
 
-- **Model language** — English / Русский / Українська. Languages come from the packs in the `models\` folder next to the exe: file names = language codes (`en-ru-uk.tzf` → codes `en`, `ru`, `uk`).
+Groups mirror the menu's own sections.
+
+**Recording**
+
+- **Voice activation** — a recording starts by itself as soon as sustained speech is heard: no hotkey, no holding. The trigger fires on 100 ms of above-gate voice (pauses up to 120 ms do not reset it), a 0.7 s pre-roll keeps the first word, and a 1 s cooldown stops the phrase's own tail from re-triggering it. Two desk taps in a row start a recording too (tap-to-start is a feature). The mic sensitivity slider moves the trigger gate too. While the mode is on, the hotkey and PTT are muted; the widget click remains the manual reserve.
 - **Hotkey** — capture almost any key: letters, digits, punctuation, Space / Enter / Esc, arrows, PageUp/Down, Home/End, Insert/Delete, PrintScreen, F5…F24, numpad and its operators.
-- **Theme** — dark/light (follows the system, can be switched manually).
 - **Push-to-talk** — record while holding the hotkey instead of toggling.
 - **Autostop on silence** — pause presets 2 / 5 / 10 s + a custom 1–60 s interval.
 - **Sound** — quiet clicks on recording start and stop (synthesized, no files).
+
+**Recording length**
+
+- **Recording length** — a 1 / 3 / 5 / 10 min or unlimited (∞) cap (default 3 min). The row appears only for the talk-forever scenario: voice activation on with autostop off. With autostop on a fixed 90 s safety cap applies — a never-ending stream of sound cannot stretch a recording forever.
+
+**Language**
+
+- **Model language** — English / Русский / Українська. Languages come from the packs in the `models\` folder next to the exe: file names = language codes (`en-ru-uk.tzf` → codes `en`, `ru`, `uk`).
+- **Interface language** — follows the model language: `ru` → Russian, every other code → English; the system locale is used on first run.
+
+**Theme**
+
+- **Theme** — dark/light (follows the system, can be switched manually).
+
+**Microphone**
+
 - **Microphone** — the system default or any detected device; a disconnected headset does not vanish from the list but is shown as a separate row.
 - **Mic sensitivity** — a 0-100% slider (default 50%) that moves both "counts as voice" gates at once: the raw level threshold and the VAD probability. Left = noisy rooms (stricter), right = quiet mics (more lenient).
-- **Voice activation** — a recording starts by itself as soon as sustained speech is heard: no hotkey, no holding. The trigger fires on 100 ms of above-gate voice (pauses up to 120 ms do not reset it), a 0.7 s pre-roll keeps the first word, and a 1 s cooldown stops the phrase's own tail from re-triggering it. Two desk taps in a row start a recording too (tap-to-start is a feature). The mic sensitivity slider moves the trigger gate too. While the mode is on, the hotkey and PTT are muted; the widget click remains the manual reserve.
-- **Recording length** — a 1 / 3 / 5 / 10 min or unlimited (∞) cap (default 3 min). The row appears only for the talk-forever scenario: voice activation on with autostop off. With autostop on a fixed 90 s safety cap applies — a never-ending stream of sound cannot stretch a recording forever.
+
+**Window**
+
 - **Updates** — the app checks GitHub at launch, then every 30 minutes. A newer release shows a «New version vX.Y.Z» toast under the widget (20 s) and a green badge on the **Update** button; clicking it downloads the zip with a progress bar, unpacks, swaps the exe and relaunches into the new build. No update → the button is grey: «No updates». The check result is visible in the debug console.
 - **Start with Windows** — the toggle writes the exe path to autostart (HKCU `Run`; moved the build — just flip the toggle, the entry updates).
 - **Collapse to tray** — the widget disappears, the icon stays in the tray.
 - **Gestures hint** — a tooltip with gestures at launch (shows for 5 s or until you click).
-- **Interface language** — follows the model language: `ru` → Russian, every other code → English; the system locale is used on first run.
 
 ## 🚀 Installation
 
