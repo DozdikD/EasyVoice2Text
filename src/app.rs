@@ -36,11 +36,11 @@ pub static PTT: AtomicBool = AtomicBool::new(false);
 /// How long the captured hotkey combo stays visible on the widget, ms.
 const PREVIEW_MS: u64 = 1500;
 /// Voice activation: speech must accumulate this many above-gate samples
-/// (150 ms at 16 kHz) before it starts a recording — sample-count based, so
+/// (100 ms at 16 kHz) before it starts a recording — sample-count based, so
 /// chunk batches and frame pacing cannot skew it. Short clicks and cough-like
 /// bursts never reach it; a spoken word always does. The pre-roll covers the
 /// accumulated part, so a short hold only costs responsiveness, never audio.
-const VOICE_HOLD_SAMPLES: usize = 16_000 * 150 / 1000;
+const VOICE_HOLD_SAMPLES: usize = 16_000 * 100 / 1000;
 /// Voice activation: silence longer than this (ms worth of samples) resets
 /// the accumulated run — pauses between syllables (up to this) do not. The
 /// budget is deliberate: spaced impulses stack through it, so two desk taps
