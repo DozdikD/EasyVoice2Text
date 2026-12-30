@@ -557,6 +557,10 @@ pub fn toggle_recording() {
 /// transfer runs on a worker thread (the UI keeps rendering); success exits
 /// this process once the new build is spawned, an error is logged.
 pub fn do_update(a: &mut App) {
+    if a.upd_status.is_some() {
+        // An update is already running: extra clicks do nothing.
+        return;
+    }
     let Some(tag) = a.update.clone() else {
         return;
     };

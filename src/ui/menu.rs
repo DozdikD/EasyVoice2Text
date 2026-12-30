@@ -694,6 +694,16 @@ fn menu_body(a: &mut App, ui: &mut egui::Ui, ctx: &Context, close: &mut bool) {
     if resp.clicked() {
         if has_upd {
             crate::app::do_update(a);
+            if a.upd_status.is_some() {
+                // The update owns the screen: close the menu and hide every
+                // other window, leaving only the status bubble.
+                a.menu_open = false;
+                a.menu_at = None;
+                a.menu_base = None;
+                set_widget_visible(ctx, false);
+                set_log_visible(ctx, false);
+                set_hint_visible(ctx, false);
+            }
         } else {
             crate::app::check_update(a);
         }

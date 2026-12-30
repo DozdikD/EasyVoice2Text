@@ -57,6 +57,7 @@ pub struct Ui {
     pub upd_unpack: &'static str,
     pub upd_install: &'static str,
     pub upd_restart: &'static str,
+    pub upd_dismiss: &'static str,
     // --- windows / widget / bubble ---
     pub debug_win: &'static str,
     pub press_key: &'static str,
@@ -146,6 +147,7 @@ pub const RU: Ui = Ui {
     upd_unpack: "Распаковка…",
     upd_install: "Установка…",
     upd_restart: "Перезапуск…",
+    upd_dismiss: "Нажми, чтобы закрыть",
     debug_win: "Отладка",
     press_key: "жмите…",
     gesture_hint: "Клик — запись · ПКМ — меню",
@@ -232,6 +234,7 @@ pub const EN: Ui = Ui {
     upd_unpack: "Unpacking…",
     upd_install: "Installing…",
     upd_restart: "Restarting…",
+    upd_dismiss: "Click to dismiss",
     debug_win: "Debug",
     press_key: "press…",
     gesture_hint: "Click — record · Right-click — menu",

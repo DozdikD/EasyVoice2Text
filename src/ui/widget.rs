@@ -8,7 +8,9 @@ use egui::epaint::{Mesh, Vertex};
 use egui::{Color32, Context, Pos2, Rect, Shape, ViewportCommand};
 
 use crate::app::{toggle_recording, App, Mode};
-use crate::ui::shared::{screen_rect_pt, set_widget_visible, widget_rect, WIDGET_PT};
+use crate::ui::shared::{
+    screen_rect_pt, set_log_visible, set_widget_visible, widget_rect, WIDGET_PT,
+};
 
 /// Persist the widget's resting spot (virtual top-left of the full-size
 /// disc, so the saved position survives collapses and drives the
@@ -741,7 +743,11 @@ pub fn draw_update_status(a: &mut App, ctx: &Context) {
         crate::update::Stage::Restart => (u.upd_restart.to_string(), None),
         crate::update::Stage::Failed(e) => (crate::i18n::fill(u.update_err, &[e]), None),
     };
-    let (w, h) = (300.0, 84.0);
+    // A failed update parks here until the user clicks the window away;
+    // clicking restores the widget and the console.
+    let failed = matches!(stage, crate::update::Stage::Failed(_));
+    let mut dismiss = false;
+    let (w, h) = (300.0, 96.0);
     let screen = screen_rect_pt(ctx);
     let pos = egui::pos2(screen.center().x - w / 2.0, screen.center().y - h / 2.0);
     let mut builder = egui::ViewportBuilder::default()
@@ -788,10 +794,22 @@ pub fn draw_update_status(a: &mut App, ctx: &Context) {
                             ui.add_space(6.0);
                             ui.add(egui::ProgressBar::new(f).animate(true));
                         }
+                        if failed {
+                            ui.add_space(4.0);
+                            if ui.small_button(u.upd_dismiss).clicked() {
+                                dismiss = true;
+                            }
+                        }
                     });
                 });
         },
     );
+    if dismiss {
+        a.upd_status = None;
+        // Bring the hidden windows back the way they were configured.
+        set_widget_visible(ctx, a.settings.overlay_visible);
+        set_log_visible(ctx, a.settings.overlay_visible);
+    }
     // Stages like unpack/install emit no progress messages; keep the
     // window animating so the bar and label stay responsive.
     ctx.request_repaint();
