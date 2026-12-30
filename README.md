@@ -77,6 +77,7 @@
 - **Автоостоп по тишине** — пресеты паузы 5 / 7 / 10 с + свой интервал 1–60 с.
 - **Звук** — тихие клики на старт и стоп записи (синтезируются, без файлов).
 - **Микрофон** — системный по умолчанию или любой обнаруженный устройство; отключённая гарнитура не исчезает из списка, а показывается отдельной строкой.
+- **Чувствительность микрофона** — ползунок 0-100% (по умолчанию 50%): двигает сразу оба фильтра «это голос» — порог сырого уровня и вероятность VAD. Влево — шумные комнаты (строже), вправо — тихие микрофоны (мягче).
 - **Автозапуск с Windows** — тумблер пишет путь к exe в автозагрузку (HKCU `Run`; перенёс сборку — просто переключи, запись обновится).
 - **Свернуть в трей** — виджет исчезает, иконка остаётся в трее.
 - **Подсказка жестов** — тултип с жестами при запуске (висит 5 с или пока не кликнешь).
@@ -218,6 +219,7 @@ language packs out of the box.
 - **Autostop on silence** — pause presets 5 / 7 / 10 s + a custom 1–60 s interval.
 - **Sound** — quiet clicks on recording start and stop (synthesized, no files).
 - **Microphone** — the system default or any detected device; a disconnected headset does not vanish from the list but is shown as a separate row.
+- **Mic sensitivity** — a 0-100% slider (default 50%) that moves both "counts as voice" gates at once: the raw level threshold and the VAD probability. Left = noisy rooms (stricter), right = quiet mics (more lenient).
 - **Start with Windows** — the toggle writes the exe path to autostart (HKCU `Run`; moved the build — just flip the toggle, the entry updates).
 - **Collapse to tray** — the widget disappears, the icon stays in the tray.
 - **Gestures hint** — a tooltip with gestures at launch (shows for 5 s or until you click).
