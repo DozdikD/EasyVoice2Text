@@ -673,10 +673,19 @@ fn menu_body(a: &mut App, ui: &mut egui::Ui, ctx: &Context, close: &mut bool) {
     } else {
         egui::RichText::new(u.update_none).color(ui.visuals().weak_text_color())
     };
-    let resp = ui.add_sized(egui::vec2(ui.available_width(), 34.0), egui::Button::new(label));
+    // Inactive until a newer release is known: add_enabled makes the widget
+    // unclickable (no press feedback); the grey label comes from the
+    // disabled text colour. The hand cursor is pinned back to an arrow.
+    let size = egui::vec2(ui.available_width(), 34.0);
+    let resp = if has_upd {
+        ui.add_sized(size, egui::Button::new(label))
+    } else {
+        // Disabled UI keeps the centred label of a normally sized button;
+        // min_size alone would leave the text hugging the left edge.
+        ui.add_enabled_ui(false, |ui| ui.add_sized(size, egui::Button::new(label)))
+            .inner
+    };
     if !has_upd {
-        // Inactive: keep the arrow cursor (the button widget would install
-        // the pointing hand on hover).
         ui.ctx().set_cursor_icon(egui::CursorIcon::Default);
     }
     if has_upd {
