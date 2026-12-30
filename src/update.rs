@@ -152,7 +152,10 @@ fn fetch_zip(dir: &std::path::Path) -> Result<usize, String> {
     use std::io::Read;
     let zip = dir.join("update.zip");
     let mut last = String::from("no zip asset");
-    for _attempt in 0..4 {
+    // More attempts than strictly needed: right after an asset re-upload the
+    // releases/latest endpoint can serve a cached body with zero assets for
+    // a few seconds.
+    for _attempt in 0..8 {
         let body = curl(&["-sL", "--max-time", "15", API]).ok_or("github api")?;
         let Some((url, size)) = zip_asset(&body) else {
             last = "no zip asset".into();
