@@ -25,7 +25,7 @@
 
 ## 🪶 Малый вес — большой плюс
 
-Один из главных плюсов: весь набор — **~53 MB** распакованного (~42 MB в
+Один из главных плюсов: весь набор — **~53 MB** в распакованном виде (~42 MB в
 архиве): приложение ~10 MB + языковая модель с детектором тишины ~39 MB.
 Никакого установщика, рантайма и зависимостей: распаковал в любую папку —
 запустил.
@@ -58,7 +58,7 @@
 2. tinyasr стримит транскрипцию в «пузырь» над виджетом — слова видны в реальном времени.
 3. По остановке текст копируется в буфер и отправляется `Ctrl+V` в окно, которое было активно в момент старта записи.
 4. **Автоостоп**: запись сама заканчивается после тишины — пауза настраивается (2 / 5 / 10 с или своя, 1–60 с). Таймер идёт от последнего звука: голос его ставит на паузу.
-5. **Активация голосом**: запись может начинаться и сама — по устойчивой речи, без хоткея (тумблер в меню, порог двигает ползунок чувствительности).
+5. **Активация голосом**: запись может начинаться и сама — по устойчивой речи, без хоткея (тумблер в меню; порог смещается ползунком чувствительности).
 6. **Обновления**: приложение сверяется с GitHub при запуске, потом каждые полчаса; новая версия — тост под виджетом и активная кнопка «Обновить» в меню.
 
 ## 🖱️ Жесты и управление
@@ -80,7 +80,7 @@
 
 **Запись**
 
-- **Активация голосом** — запись начинается сама, как только слышно устойчивую речь: без хоткея и удержания. Старт по 100 мс голоса выше порога (паузы до 120 мс не сбрасывают), pre-roll 0.7 с прикрывает начало фразы, кулдаун 1 с не даёт хвосту перезапустить запись. Два стука по столу подряд тоже стартуют запись (tap-to-start — фича). Ползунок чувствительности двигает и порог активации. Пока режим включён, хоткей и PTT молчат; клик по виджету остаётся ручным резервом.
+- **Активация голосом** — запись начинается сама, как только слышно устойчивую речь: без хоткея и удержания. Старт по 100 мс голоса выше порога (паузы до 120 мс не сбрасывают), pre-roll 0.7 с прикрывает начало фразы, кулдаун 1 с не даёт хвосту перезапустить запись. Два стука по столу подряд тоже запускают запись (tap-to-start — фича). Ползунок чувствительности двигает и порог активации. Пока режим включён, хоткей и PTT молчат; клик по виджету остаётся ручным резервом.
 - **Хоткей** — захват почти любой клавиши: буквы, цифры, пунктуация, Space / Enter / Esc, стрелки, PageUp/Down, Home/End, Insert/Delete, PrintScreen, F1…F12, numpad и его операторы.
 - **Push-to-talk** — запись по удержанию хоткея вместо переключения.
 - **Автоостоп по тишине** — пресеты паузы 2 / 5 / 10 с + свой интервал 1–60 с.
@@ -107,7 +107,7 @@
 **Окно**
 
 - **Обновления** — приложение сверяется с GitHub при запуске, потом каждые полчаса. Есть новее — тост «Новая версия vX.Y.Z» под виджетом (20 с) и зелёный бейдж на кнопке «Обновить»; клик скачивает zip с прогресс-баром, распаковывает, подменяет exe и перезапускает в новый билд. Нет обновления — кнопка серая: «Обновлений нет». Итог проверки виден в консоли отладки.
-- **Автозапуск с Windows** — тумблер пишет путь к exe в автозагрузку (HKCU `Run`; перенёс сборку — просто переключи, запись обновится).
+- **Автозапуск с Windows** — тумблер пишет путь к exe в автозагрузку (HKCU `Run`; перенёс сборку — просто переключи, запись в реестре обновится).
 - **Свернуть в трей** — виджет исчезает, иконка остаётся в трее.
 - **Подсказка жестов** — тултип с жестами при запуске (висит 5 с или пока не кликнешь).
 
@@ -115,7 +115,7 @@
 
 1. Скачай релиз ([releases](https://github.com/DozdikD/EasyVoice2Text/releases)) и распакуй, например в `C:\Tools\EasyVoice2Text`.
 2. Запусти `EasyVoice2Text.exe`.
-3. Модель (~39 MB) лежит в папке `models\` рядом с exe и едет в архиве релиза — приложение ищет их при старте.
+3. Модель (~39 MB) лежит в папке `models\` рядом с exe и едет в архиве релиза — приложение ищет её при старте.
 
 Первый запуск определяет язык системы (рус ↔ англ) и строит список языков по наличию `.tzf`-паков в `models\`. Если паки потерялись или побиты — вместо окна сообщение-диалог с подсказкой.
 
@@ -155,8 +155,8 @@ cargo clippy --release -- -D warnings
 ## 🧩 Заметки
 
 - Приложение однопоточное по UI: эфемерные состояния (запись, буфер, язык) живут в памяти, настройки — в ini.
-- Экран множественный: меню и пузырь клампятся в виртуальный экран (учитываются отрицательные координаты левого/верхнего монитора).
-- Пакеты языков кэшируются; скан `models\` повторяется при каждом открытии меню — pack, уроненный на лету, появится сразу.
+- Экранов несколько: меню и пузырь клампятся в виртуальный экран (учитываются отрицательные координаты левого/верхнего монитора).
+- Пакеты языков кэшируются; скан `models\` повторяется при каждом открытии меню — пак, уроненный на лету, появится сразу.
 - Иконки: трей и окно виджета — один общий DIB через `CreateIconIndirect` (32 px, создаётся один раз за жизнь); иконка exe — отдельный ресурс `.ico` (16–256 px).
 - `EV2T_LOG=1` при запуске включает stderr-логгер: жизненный цикл окон eframe/egui (создание/уничтожение viewports) виден в перенаправленном stderr — удобно для отладки окон.
 - Сеть нужна только проверке обновлений (GitHub API); диктовка целиком локальная — ни звук, ни текст не уходят наружу.
@@ -208,7 +208,7 @@ folder — done.
 - **No GPU required**: recognition runs entirely on the CPU. tinyasr is pure
   Rust with its own SIMD kernels (AVX-512 VNNI / AVX2 / AVX on x86_64,
   NEON / dotprod on ARM) and an INT4 model. Memory: the app idles at ~200 MB
-  of RAM (most of it the egui/glow UI stack, not the model), the first
+  of RAM (most of it the egui/glow UI stack, not the model); the first
   recording loads tinyasr (+~40 MB) — ~240 MB in regular use.
 - **Speed to spare**: dozens× realtime — speech turns into text instantly
   even on weak hardware.
@@ -253,7 +253,7 @@ Groups mirror the menu's own sections.
 
 **Recording**
 
-- **Voice activation** — a recording starts by itself as soon as sustained speech is heard: no hotkey, no holding. The trigger fires on 100 ms of above-gate voice (pauses up to 120 ms do not reset it), a 0.7 s pre-roll keeps the first word, and a 1 s cooldown stops the phrase's own tail from re-triggering it. Two desk taps in a row start a recording too (tap-to-start is a feature). The mic sensitivity slider moves the trigger gate too. While the mode is on, the hotkey and PTT are muted; the widget click remains the manual reserve.
+- **Voice activation** — a recording starts by itself as soon as sustained speech is heard: no hotkey, no holding. The trigger fires on 100 ms of above-gate voice (pauses up to 120 ms do not reset it), a 0.7 s pre-roll keeps the first word, and a 1 s cooldown stops the phrase's own tail from re-triggering it. Two desk taps in a row start a recording too (tap-to-start is a feature). The mic sensitivity slider moves the trigger gate too. While the mode is on, the hotkey and PTT are muted; the widget click remains a manual fallback.
 - **Hotkey** — capture almost any key: letters, digits, punctuation, Space / Enter / Esc, arrows, PageUp/Down, Home/End, Insert/Delete, PrintScreen, F1…F12, numpad and its operators.
 - **Push-to-talk** — record while holding the hotkey instead of toggling.
 - **Autostop on silence** — pause presets 2 / 5 / 10 s + a custom 1–60 s interval.
