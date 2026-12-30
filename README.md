@@ -99,7 +99,7 @@
 **Запись**
 
 - **Активация голосом** — запись начинается сама, как только слышно устойчивую речь: без хоткея и удержания. Старт по 100 мс голоса выше порога (паузы до 120 мс не сбрасывают), pre-roll 0.7 с прикрывает начало фразы, кулдаун 1 с не даёт хвосту перезапустить запись. Два стука по столу подряд тоже стартуют запись (tap-to-start — фича). Ползунок чувствительности двигает и порог активации. Пока режим включён, хоткей и PTT молчат; клик по виджету остаётся ручным резервом.
-- **Хоткей** — захват почти любой клавиши: буквы, цифры, пунктуация, Space / Enter / Esc, стрелки, PageUp/Down, Home/End, Insert/Delete, PrintScreen, F5…F24, numpad и его операторы.
+- **Хоткей** — захват почти любой клавиши: буквы, цифры, пунктуация, Space / Enter / Esc, стрелки, PageUp/Down, Home/End, Insert/Delete, PrintScreen, F1…F12, numpad и его операторы.
 - **Push-to-talk** — запись по удержанию хоткея вместо переключения.
 - **Автоостоп по тишине** — пресеты паузы 2 / 5 / 10 с + свой интервал 1–60 с.
 - **Звук** — тихие клики на старт и стоп записи (синтезируются, без файлов).
@@ -290,7 +290,7 @@ Groups mirror the menu's own sections.
 **Recording**
 
 - **Voice activation** — a recording starts by itself as soon as sustained speech is heard: no hotkey, no holding. The trigger fires on 100 ms of above-gate voice (pauses up to 120 ms do not reset it), a 0.7 s pre-roll keeps the first word, and a 1 s cooldown stops the phrase's own tail from re-triggering it. Two desk taps in a row start a recording too (tap-to-start is a feature). The mic sensitivity slider moves the trigger gate too. While the mode is on, the hotkey and PTT are muted; the widget click remains the manual reserve.
-- **Hotkey** — capture almost any key: letters, digits, punctuation, Space / Enter / Esc, arrows, PageUp/Down, Home/End, Insert/Delete, PrintScreen, F5…F24, numpad and its operators.
+- **Hotkey** — capture almost any key: letters, digits, punctuation, Space / Enter / Esc, arrows, PageUp/Down, Home/End, Insert/Delete, PrintScreen, F1…F12, numpad and its operators.
 - **Push-to-talk** — record while holding the hotkey instead of toggling.
 - **Autostop on silence** — pause presets 2 / 5 / 10 s + a custom 1–60 s interval.
 - **Sound** — quiet clicks on recording start and stop (synthesized, no files).
