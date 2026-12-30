@@ -927,15 +927,16 @@ unsafe extern "system" fn tray_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
     unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
 }
 
-/// Shared mic icon handle (tray + taskbar): created once and reused, so a
-/// run leaks at most one HICON — destroyed in `remove_tray` on exit.
+/// Shared mic icon handle (tray + taskbar): created once and reused by the
+/// tray retry, the taskbar icon and the widget window — never destroyed
+/// while any of them still references it; the OS reclaims it at exit.
 static MIC_ICON: Mutex<Option<usize>> = Mutex::new(None);
 
 /// The cached mic icon, created on first use (hook or UI thread). A failed
 /// creation is NOT cached: the next call retries instead of pinning the
 /// empty icon for the whole run.
 pub fn mic_icon() -> usize {
-    let mut g = MIC_ICON.lock().unwrap();
+    let mut g = MIC_ICON.lock().unwrap_or_else(|e| e.into_inner());
     if g.is_none() {
         let h = unsafe { make_mic_icon() };
         if h != 0 {
@@ -1227,8 +1228,9 @@ pub fn refresh_tray_tip() {
 /// Tray message window (set by create_tray on the hook thread).
 static TRAY_HWND: Mutex<usize> = Mutex::new(0);
 /// True once the tray icon exists: create_tray records whether the first
-/// `mic_icon()` succeeded, and the pump loop retries (NIM_MODIFY) while it
-/// is false — a failed icon would otherwise stay blank all session.
+/// `mic_icon()` succeeded AND the NIM_ADD was accepted, and the pump loop
+/// retries a full NIM_ADD while it is false — a failed or rejected tray
+/// entry would otherwise stay blank all session.
 static TRAY_ICON_OK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// Attempts left in the tray-icon retry above: each failure doubles the
 /// backoff (40 → 80 → … → 640 pump ticks ≈ 0.2–3.2 s apart, six tries

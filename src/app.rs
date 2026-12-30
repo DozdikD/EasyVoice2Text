@@ -2,9 +2,9 @@
 //! recording lifecycle and hotkey capture.
 
 use std::cell::Cell;
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use arboard::Clipboard;
 use eframe::egui::{self, Context, ViewportCommand};
@@ -751,6 +751,9 @@ static PASTE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// right after `finish_recording` spawned one would kill the paste
 /// before the text lands (a regression the sync version never had).
 static PASTE_PENDING: AtomicUsize = AtomicUsize::new(0);
+/// Epoch-ms of the FIRST frame the exit gate found a paste worker still
+/// running (u64::MAX = not started yet): caps the gate's wait at 2 s.
+static PASTE_WAIT_SINCE: AtomicU64 = AtomicU64::new(u64::MAX);
 
 /// Exit-gate guard: decrements PASTE_PENDING on drop, so a paste worker
 /// that panics mid-body still releases the quit path — a stuck counter
@@ -1243,9 +1246,19 @@ impl eframe::App for VoiceApp {
                 // 60 ms focus settle + inject): closing the viewport now
                 // would kill it before the text lands. Wait it out —
                 // ~100 ms at most — then take the normal exit path.
+                // The wait is CAPPED at 2 s: a clipboard COM deadlock
+                // would otherwise hang the exit forever (the Drop guard
+                // covers panics, not a wedged worker).
                 if PASTE_PENDING.load(Ordering::Relaxed) > 0 {
-                    ctx.request_repaint();
-                    return;
+                    let now_ms = SystemTime::now()
+                        .duration_since(UNIX_EPOCH)
+                        .map(|d| d.as_millis() as u64)
+                        .unwrap_or(0);
+                    let since = PASTE_WAIT_SINCE.fetch_max(now_ms, Ordering::Relaxed);
+                    if since == u64::MAX || now_ms - since < 2000 {
+                        ctx.request_repaint();
+                        return;
+                    }
                 }
                 remove_tray();
                 ctx.send_viewport_cmd(ViewportCommand::Close);

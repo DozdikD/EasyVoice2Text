@@ -527,8 +527,12 @@ pub fn draw_widget(a: &mut App, ctx: &Context, ui: &mut egui::Ui) {
                     // so the release does not persist the mid-slide spot.
                     a.drag_collapse = a.collapse_at.is_some();
                 }
-                // Any real movement marks the release as a drag.
+                // Any real movement marks the release as a drag. A gesture
+                // that began during the collapse slide is exempt: the
+                // ANIMATION moves the window ~2 pt/frame there, which would
+                // otherwise swallow a plain click on the disc.
                 if let Some(prev) = a.drag_prev
+                    && !a.drag_collapse
                     // 1.5 pt: at 175% DPI one physical px of DWM jitter is
                     // ~0.57 pt, so a 0.5 threshold flagged plain clicks as
                     // drags. Real drags move several pt per frame.
@@ -548,6 +552,7 @@ pub fn draw_widget(a: &mut App, ctx: &Context, ui: &mut egui::Ui) {
         // toggle below.
         if let (Some(start), Some(r)) =
             (a.drag_start, ctx.input(|i| i.viewport().outer_rect))
+            && !a.drag_collapse
             && (r.min - start).length() > 1.5
         {
             a.drag_moved = true;
@@ -592,8 +597,11 @@ pub fn draw_widget(a: &mut App, ctx: &Context, ui: &mut egui::Ui) {
         // viewport would never appear.
         ctx.request_repaint();
     }
-    // A widget gesture dismisses the hint for this run.
-    if !a.hint_done && (clicked || secondary) {
+    // A widget gesture dismisses the hint for this run. A drag that moved
+    // the window keeps it: dragging the disc is not "looking at the
+    // hint", and the hint should survive until a real click or the 5 s
+    // timeout.
+    if !a.hint_done && ((clicked && !a.drag_moved) || secondary) {
         a.hint_done = true;
         crate::ui::shared::set_hint_visible(ctx, false);
     }
@@ -729,7 +737,10 @@ pub fn draw_update_toast(a: &mut App, ctx: &Context) {
         // the expiry check measures 20 s of `until.elapsed()`, so a future
         // deadline would stretch the lifetime to 40 s.
         a.update_toast_until = Some(std::time::Instant::now());
-        a.update_toast_shown = false;
+        // `update_toast_shown` stays as it is: a toast that ALREADY got
+        // its frame must still close on expiry after the welcome, and
+        // resetting the flag here would make the post-welcome expiry take
+        // the re-arm branch and hand out a second full 20 s window.
         hide();
         ctx.request_repaint();
         return;

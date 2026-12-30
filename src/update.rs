@@ -145,7 +145,9 @@ fn json_str(body: &str, key: &str) -> Option<String> {
 fn json_num(body: &str, key: &str) -> Option<usize> {
     let i = body.find(key)? + key.len();
     let rest = body[i..].trim_start();
-    let end = rest.find(|c: char| !c.is_ascii_digit())?;
+    // A number running to the END of the body (no closing brace) still
+    // parses: unwrap_or(len) instead of failing the whole lookup.
+    let end = rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len());
     rest[..end].parse().ok()
 }
 
@@ -443,7 +445,10 @@ pub fn apply(_tag: &str, lang: &str) -> Result<(), String> {
     // escape the inner quotes as \" and cmd would choke on them.
     let mut c = cmd("cmd");
     c.raw_arg("/C")
-        .raw_arg(format!("\"{}\"", bat.display()))
+        // The bat path gets the same % escaping as the paths INSIDE the
+        // bat: a temp dir under a username containing % would otherwise
+        // arrive at cmd half-eaten as a variable reference.
+        .raw_arg(format!("\"{}\"", esc(&bat)))
         .spawn()
         .map_err(|e| e.to_string())?;
     // Announce the restart only AFTER the cmd actually spawned: a spawn

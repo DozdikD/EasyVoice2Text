@@ -20,7 +20,14 @@ const MAX_H: f32 = 220.0;
 /// Hide the bubble window directly: the update status window owns the
 /// screen while an update runs, the bubble must not sit on top of it.
 pub fn set_bubble_visible(ctx: &Context, on: bool) {
-    ctx.send_viewport_cmd_to(bubble_vp(), ViewportCommand::Visible(on));
+    // Guard like every other visibility setter: a destroyed bubble viewport
+    // would materialise an untitled default state when commanded (the
+    // status window's nested pass emits it as a titleless window). The
+    // show path is covered anyway — draw_bubble re-commands Visible(true)
+    // through its builder on the very next frame.
+    if crate::win32::glass_window_exists(BUBBLE_TITLE) {
+        ctx.send_viewport_cmd_to(bubble_vp(), ViewportCommand::Visible(on));
+    }
 }
 
 pub fn draw_bubble(a: &mut App, ctx: &Context) {
