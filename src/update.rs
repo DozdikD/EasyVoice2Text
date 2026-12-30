@@ -68,7 +68,12 @@ fn ver(s: &str) -> Option<(u32, u32, u32)> {
     let mut p = s.trim().trim_start_matches('v').split('.');
     let a = p.next()?.trim().parse().ok()?;
     let b = p.next()?.trim().parse().ok()?;
-    let c = p.next()?.trim().parse().ok()?;
+    // A two-component tag ("v1.6") reads as .0: failing the whole check
+    // on it would pin the app to the latest release forever.
+    let c = p
+        .next()
+        .and_then(|x| x.trim().parse().ok())
+        .unwrap_or(0);
     Some((a, b, c))
 }
 
@@ -198,12 +203,21 @@ fn fetch_zip(dir: &std::path::Path) -> Result<usize, String> {
         // Download with progress: curl runs as a child while we poll the
         // file size against the asset total and report the stage to the UI.
         send_stage(Stage::Download(0, size));
-        let mut child = cmd("curl.exe")
+        // A spawn hiccup retries like the other failure modes below
+        // instead of ending the whole fetch with a hard error.
+        let mut child = match cmd("curl.exe")
             .args(["-sL", "--max-time", "300", "-o"])
             .arg(&zip)
             .arg(&url)
             .spawn()
-            .map_err(|e| e.to_string())?;
+        {
+            Ok(c) => c,
+            Err(e) => {
+                last = e.to_string();
+                std::thread::sleep(std::time::Duration::from_secs(2));
+                continue;
+            }
+        };
         let status = loop {
             match child.try_wait() {
                 Ok(Some(s)) => break s,
@@ -224,7 +238,14 @@ fn fetch_zip(dir: &std::path::Path) -> Result<usize, String> {
         }
         // A 404 body ("Not Found") is not a zip: the asset was replaced
         // between the API call and the download — retry with a fresh URL.
-        let mut f = std::fs::File::open(&zip).map_err(|e| e.to_string())?;
+        let mut f = match std::fs::File::open(&zip) {
+            Ok(f) => f,
+            Err(e) => {
+                last = e.to_string();
+                std::thread::sleep(std::time::Duration::from_secs(2));
+                continue;
+            }
+        };
         let mut head = [0u8; 2];
         let magic = f.read(&mut head).unwrap_or(0) == 2 && head == *b"PK";
         if magic {
@@ -309,12 +330,14 @@ pub fn apply(_tag: &str, lang: &str) -> Result<(), String> {
         exe.display(),
         old.display()
     );
-    send_stage(Stage::Restart);
     // raw_arg: cmd parses the whole line itself; Rust's usual quoting
     // would escape the inner quotes as \" and start would choke on them.
     let mut c = cmd("cmd");
     c.raw_arg("/C").raw_arg(&cmdline)
         .spawn()
         .map_err(|e| e.to_string())?;
+    // Announce the restart only AFTER the cmd actually spawned: a spawn
+    // failure returns Err, and the UI must not arm the restart-exit.
+    send_stage(Stage::Restart);
     Ok(())
 }

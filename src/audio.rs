@@ -21,8 +21,8 @@ pub fn mic_list() -> Vec<String> {
 /// the channels down, then linearly resample. The sub-sample tail that the
 /// next output sample would need is kept in `tail` and prepended to the next
 /// chunk, so chunk boundaries do not distort the signal.
-fn to_16k_mono(data: &[f32], src: u32, ch: u16, tail: &mut Vec<f32>) -> Vec<f32> {
-    if src == 16_000 && ch == 1 && tail.is_empty() {
+fn to_16k_mono(data: &[f32], src: u32, ch: u16, tail: &mut (Vec<f32>, f64)) -> Vec<f32> {
+    if src == 16_000 && ch == 1 && tail.0.is_empty() {
         return data.to_vec();
     }
     // Downmix to mono.
@@ -33,20 +33,25 @@ fn to_16k_mono(data: &[f32], src: u32, ch: u16, tail: &mut Vec<f32>) -> Vec<f32>
             .map(|f| f.iter().sum::<f32>() / f.len() as f32)
             .collect()
     };
-    let mut buf = std::mem::take(tail);
+    let mut buf = std::mem::take(&mut tail.0);
     buf.extend_from_slice(&mono);
     let ratio = src as f64 / 16_000.0;
     // ceil(): a source rate BELOW 16 kHz (e.g. an 8 kHz fallback config)
     // makes `ratio as usize` zero — integer division would then panic.
     let mut out: Vec<f32> = Vec::with_capacity((buf.len() as f64 / ratio).ceil() as usize + 1);
-    let mut pos = 0.0f64;
+    // Resume at the previous chunk's fractional phase: resetting to 0
+    // threw away up to one source sample of alignment per chunk boundary
+    // (phase jitter at non-integer ratios, e.g. 44.1 kHz → 16 kHz).
+    let mut pos = tail.1;
     while (pos as usize) + 1 < buf.len() {
         let i = pos as usize;
         let f = (pos - i as f64) as f32;
         out.push(buf[i] * (1.0 - f) + buf[i + 1] * f);
         pos += ratio;
     }
-    *tail = buf[(pos as usize).min(buf.len())..].to_vec();
+    // Keep both the unconsumed samples and the fractional remainder.
+    tail.0 = buf[(pos as usize).min(buf.len())..].to_vec();
+    tail.1 = pos - pos.floor();
     out
 }
 
@@ -114,7 +119,7 @@ pub fn open_mic() {
             let tx = a.audio_tx.clone();
             let rate = cfg.sample_rate;
             let ch = cfg.channels;
-            let tail = std::cell::RefCell::new(Vec::new());
+            let tail = std::cell::RefCell::new((Vec::new(), 0.0f64));
             let first = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
             let f2 = first.clone();
             let t0 = std::time::Instant::now();

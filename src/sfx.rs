@@ -7,6 +7,11 @@ use std::sync::{Arc, Mutex};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 
+/// Hard cap on queued samples: a vanished or stalled output device stops
+/// draining, and the queue must not grow without bound — the oldest
+/// samples are dropped instead (≈0.5 s of stereo audio at 48 kHz).
+const MAX_QUEUE: usize = 48_000;
+
 /// Marimba-like pluck: fundamental plus weak harmonics under an exponential
 /// decay, with a short attack so the note start does not click.
 fn pluck(sr: u32, freq: f32, dur: f32, gain: f32) -> Vec<f32> {
@@ -92,6 +97,9 @@ impl Sfx {
             for _ in 0..self.ch {
                 q.push_back(s);
             }
+        }
+        while q.len() > MAX_QUEUE {
+            q.pop_front();
         }
     }
 }

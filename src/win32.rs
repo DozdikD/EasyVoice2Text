@@ -409,7 +409,15 @@ pub fn style_glass_once(
         return;
     }
     if styled.is_some_and(|(l, wh)| l == light && wh == h) {
-        return;
+        // Cache hit: also require OUR subclass to still be on the window.
+        // Windows recycles HWND values, and a recycled handle carries
+        // winit's fresh wndproc — the stale (light, h) key would
+        // otherwise skip styling for the new window (square corners,
+        // no LWA_ALPHA, no NCCALCSIZE hook).
+        let my_proc = glass_subclass_proc as *const () as isize;
+        if unsafe { GetWindowLongPtrW(h as HWND, GWL_WNDPROC) } == my_proc {
+            return;
+        }
     }
     style_glass_window(title, light, alpha);
     *styled = Some((light, h));
@@ -772,9 +780,13 @@ pub static TRAY_MENU: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicB
 /// click only counts once it can no longer turn into a double-click
 /// (shell sends UP, then DBLCLK, then a second UP).
 static TRAY_PEND: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-/// Tick of the pending toggle / of the last DBLCLK (ms, GetTickCount64).
+/// Tick of the pending toggle (ms, GetTickCount64).
 static TRAY_PEND_AT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-static TRAY_LAST_DBL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// Set by DBLCLK, consumed by the SECOND UP of the double-click: that UP
+/// must not arm a stray toggle, and the old time-based guard (TRAY_LAST_DBL)
+/// could not tell it apart from a fresh single click — it dropped the click
+/// landing right after a double-click.
+static TRAY_DBL_CONSUME: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Wake the UI thread: a hidden root window renders no frames on its own,
 /// so a pending tray action would sit unconsumed forever.
@@ -789,14 +801,16 @@ fn wake_ui() {
 unsafe extern "system" fn tray_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if msg == WM_TRAY {
         let now = unsafe { GetTickCount64() };
-        let dbl = unsafe { GetDoubleClickTime() } as u64;
         match lp as u32 {
             WM_LBUTTONUP => {
-                // Arm a pending toggle; the pump loop confirms it after the
-                // double-click window, cancelling it when a DBLCLK arrives.
-                // The second UP of a double-click lands after TRAY_LAST_DBL
-                // and is ignored here.
-                if now - TRAY_LAST_DBL.load(std::sync::atomic::Ordering::Relaxed) >= dbl {
+                // Consume the second UP of a double-click: the DBLCLK
+                // already fired the menu gesture. Any other UP arms a
+                // pending toggle; the pump loop confirms it after the
+                // double-click window, cancelling it when a DBLCLK
+                // arrives. The old TRAY_LAST_DBL guard could not tell
+                // UP#2 from a fresh single click right after a double
+                // and dropped that click.
+                if !TRAY_DBL_CONSUME.swap(false, std::sync::atomic::Ordering::Relaxed) {
                     TRAY_PEND.store(true, std::sync::atomic::Ordering::Relaxed);
                     TRAY_PEND_AT.store(now, std::sync::atomic::Ordering::Relaxed);
                 }
@@ -804,7 +818,7 @@ unsafe extern "system" fn tray_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             WM_LBUTTONDBLCLK => {
                 // Settings gesture only: a toggle here would hide the widget
                 // right after the menu-reveal un-hid it (and vice versa).
-                TRAY_LAST_DBL.store(now, std::sync::atomic::Ordering::Relaxed);
+                TRAY_DBL_CONSUME.store(true, std::sync::atomic::Ordering::Relaxed);
                 TRAY_PEND.store(false, std::sync::atomic::Ordering::Relaxed);
                 TRAY_MENU.store(true, std::sync::atomic::Ordering::Relaxed);
             }
@@ -1118,20 +1132,20 @@ static TRAY_HWND: Mutex<usize> = Mutex::new(0);
 /// Remove the tray icon on app exit so no ghost icon lingers in the
 /// notification area until hover.
 pub fn remove_tray() {
-    // Release the shared icon handle first: the tray (and the taskbar, once
-    // the widget window closes) stops referencing it. Also covers the
-    // tray-never-created path, which would otherwise leak the HICON.
-    if let Some(h) = MIC_ICON.lock().unwrap().take() {
-        unsafe { DestroyIcon(h as _) };
-    }
     let h = *TRAY_HWND.lock().unwrap();
-    if h == 0 {
-        return;
+    if h != 0 {
+        let mut nid: NOTIFYICONDATAW = unsafe { std::mem::zeroed() };
+        nid.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
+        nid.hWnd = h as HWND;
+        nid.uID = 1;
+        nid.uFlags = NIF_MESSAGE;
+        unsafe { Shell_NotifyIconW(NIM_DELETE, &nid) };
     }
-    let mut nid: NOTIFYICONDATAW = unsafe { std::mem::zeroed() };
-    nid.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
-    nid.hWnd = h as HWND;
-    nid.uID = 1;
-    nid.uFlags = NIF_MESSAGE;
-    unsafe { Shell_NotifyIconW(NIM_DELETE, &nid) };
+    // Release the shared icon handle AFTER the delete: the tray stops
+    // referencing it once NIM_DELETE lands (destroying it first could
+    // blank the icon for a few frames). Also covers the tray-never-created
+    // path, which would otherwise leak the HICON.
+    if let Some(ic) = MIC_ICON.lock().unwrap().take() {
+        unsafe { DestroyIcon(ic as _) };
+    }
 }

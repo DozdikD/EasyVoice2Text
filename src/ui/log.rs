@@ -35,7 +35,7 @@ pub fn draw_log(a: &mut App, ctx: &Context) {
         builder = builder.with_inner_size(Vec2::new(a.log_w, a.log_h));
         // Always open on the LEFT of the widget, vertically centered on it;
         // flipped to the right only when the screen edge leaves no room.
-        let sr = screen_rect_pt(ctx);
+        let sr = screen_rect_pt(ctx, log_vp());
         let mut x = wr.min.x - a.log_w - 12.0;
         if x < sr.min.x + 8.0 {
             // Flipped to the right side: keep it on screen there too, a

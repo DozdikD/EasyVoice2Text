@@ -37,7 +37,7 @@ pub fn draw_menu(a: &mut App, ctx: &Context) {
     // virtual screen: flip to the widget's left when the right side is
     // tight, and clamp Y for the (up to 1000 pt tall) menu.
     let wr = widget_rect(ctx);
-    let sr = screen_rect_pt(ctx);
+    let sr = screen_rect_pt(ctx, menu_vp());
     let x = if wr.max.x + 8.0 + MENU_WIDTH <= sr.max.x - 8.0 {
         wr.max.x + 8.0
     } else {
@@ -576,6 +576,10 @@ fn menu_body(a: &mut App, ui: &mut egui::Ui, ctx: &Context, close: &mut bool) {
     let val_w = p.layout_no_wrap(val_text, font_id, text_col).size().x;
     let x0 = row_rect.min.x + 2.0 + label_w + 14.0;
     let x1 = row_rect.max.x - 2.0 - val_w - 12.0;
+    // A very long localization could invert the span: keep it positive so
+    // the hit rect, the knob and the fill never degenerate (the track then
+    // just overlaps the percent readout — better than a dead slider).
+    let x1 = x1.max(x0 + 20.0);
     // Text ink center sits ~4.5 phys px (2.5 logical) below the galley rect
     // center (font descent); the switch rows hide this behind their tall
     // pill, a thin track does not — so center the track on the ink line.

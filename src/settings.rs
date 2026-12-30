@@ -128,6 +128,35 @@ impl Settings {
         }
     }
 
+    /// Read the ini tolerating BOM variants: editors save UTF-8 (EF BB BF,
+    /// stripped) but also UTF-16LE/BE (FF FE / FE FF), which
+    /// read_to_string rejects — that used to fail the whole load and
+    /// silently reset every setting.
+    fn read_ini(p: &Path) -> Option<String> {
+        let bytes = std::fs::read(p).ok()?;
+        let (rest, le) = if bytes.starts_with(&[0xFF, 0xFE]) {
+            (&bytes[2..], true)
+        } else if bytes.starts_with(&[0xFE, 0xFF]) {
+            (&bytes[2..], false)
+        } else {
+            let txt = String::from_utf8_lossy(&bytes);
+            return Some(txt.trim_start_matches('\u{feff}').to_string());
+        };
+        let units: Vec<u16> = rest
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| {
+                if le {
+                    u16::from_le_bytes(*c)
+                } else {
+                    u16::from_be_bytes(*c)
+                }
+            })
+            .collect();
+        Some(String::from_utf16_lossy(&units))
+    }
+
     pub fn load() -> Settings {
         let mut s = Settings::default();
         // No saved language yet: follow the Windows UI language instead of
@@ -139,13 +168,12 @@ impl Settings {
             return s;
         };
         Self::migrate_legacy(&p);
-        let Ok(txt) = std::fs::read_to_string(&p) else {
+        // read_ini strips the BOM so it cannot glue onto the first key
+        // and silently kill the hotkey line.
+        let Some(txt) = Self::read_ini(&p) else {
             s.lang = sys_lang;
             return s;
         };
-        // A BOM (editor-saved ini) would glue onto the first key and
-        // silently kill the hotkey line: strip it once.
-        let txt = txt.trim_start_matches('\u{feff}');
         for line in txt.lines() {
             let Some((k, v)) = line.split_once('=') else {
                 continue;
@@ -176,7 +204,11 @@ impl Settings {
                 }
                 "mic" => s.mic = if v.is_empty() { None } else { Some(v.to_string()) },
                 "mic_sens" => {
-                    if let Ok(v) = v.parse::<f32>() {
+                    // NaN passes clamp() through unchanged (both compares
+                    // false), so gate on finiteness first.
+                    if let Ok(v) = v.parse::<f32>()
+                        && v.is_finite()
+                    {
                         s.mic_sens = v.clamp(0.0, 1.0);
                     }
                 }

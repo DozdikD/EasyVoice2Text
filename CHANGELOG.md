@@ -2,6 +2,49 @@
 
 All notable changes to this project, tagged in git (`vX.Y.Z`).
 
+## [1.5.7] - 2026-12-31
+
+- **Minor bug fixes** (fourth audit pass):
+  - voice activation: the chunks left in the channel when the hold
+    threshold fires now feed the new recording instead of being drained
+    into the pre-roll; starting a hotkey capture finishes an in-flight
+    recording first;
+  - the update restart exits through the normal path (tray icon removed,
+    viewport closed) instead of a hard `process::exit` that left a ghost
+    tray icon, and the restart stage is announced only after the relaunch
+    command actually spawns;
+  - dictation paste: with no prior external focus (fresh launch) the
+    current foreground window is used as the paste target instead of the
+    widget's own window;
+  - release tags: two-component versions ("v1.6") parse as `.0` instead
+    of failing the whole update check; the zip fetch retries on curl
+    spawn and file-open failures;
+  - tray: a single click landing right after a double-click is no longer
+    swallowed by the double-click window; the icon handle is destroyed
+    only after `NIM_DELETE` lands;
+  - glass styling survives HWND reuse: the style cache verifies the
+    subclass marker, so a recycled handle gets its DWM corners, alpha
+    and frame hook back;
+  - widget: premultiplied vertex colours no longer square the alpha
+    (rings and glow were twice as dark as intended); the gestures hint
+    sizes to its content instead of clipping long strings; the update
+    toast hides together with the widget on collapse; sub-physical-pixel
+    DWM jitter no longer marks a plain click as a drag;
+  - glass windows: the ✕ closes on press, so dragging the header no
+    longer closes the window; placement math uses the target viewport's
+    DPI scale (mixed-DPI multi-monitor); the settings-menu sensitivity
+    slider span can never invert on very long localizations;
+  - status bubble: the welcome bubble is born at its final measured
+    height, and the blinking caret's width is reserved in the centring
+    so the line no longer shifts while the caret blinks;
+  - settings: a UTF-16LE/BE `settings.ini` (editor-saved) loads instead
+    of silently resetting every setting; a NaN mic sensitivity falls
+    back to the default instead of passing the clamp;
+  - audio: the resampler carries its fractional phase across chunk
+    boundaries (phase jitter at non-integer source rates); the sound
+    queue is capped when the output device stalls;
+  - model packs: `.TZF` extensions match case-insensitively.
+
 ## [1.5.6] - 2026-12-31
 
 - **Minor bug fixes**:

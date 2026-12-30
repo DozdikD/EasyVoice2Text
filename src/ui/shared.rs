@@ -76,9 +76,14 @@ pub fn widget_rect(ctx: &Context) -> Rect {
 /// origin, so this is the rect to clamp placements against — a single
 /// monitor's `monitor_size` would misplace the bubble/hint on a second
 /// monitor.
-pub fn screen_rect_pt(ctx: &Context) -> Rect {
+pub fn screen_rect_pt(ctx: &Context, vp: egui::ViewportId) -> Rect {
     let (vx, vy, w, h) = crate::win32::virtual_screen_px();
-    let ppp = ctx.pixels_per_point().max(0.01);
+    // The ppp of the viewport being placed: under mixed DPI the root
+    // viewport's scale would mis-size the virtual desktop in this
+    // viewport's own point space (and every clamp/flip against it).
+    let ppp = ctx
+        .viewport_for(vp, |v| v.input.pixels_per_point)
+        .max(0.01);
     // The virtual screen can start left/above the primary monitor
     // (negative SM_X/YVIRTUALSCREEN): keep that origin, not ZERO.
     Rect::from_min_size(
@@ -211,7 +216,13 @@ pub fn glass_header(ui: &mut egui::Ui, ctx: &Context, title: &str) -> bool {
             ctx.send_viewport_cmd(ViewportCommand::StartDrag);
         }
     }
-    if resp.clicked() && over_close {
+    // Close on the PRESS over the ✕, not on release: a native drag moves
+    // the window under a stationary pointer (egui sees no motion), so the
+    // release-frame over_close reads geometry that lags the moved window —
+    // a drag ending near the ✕ would close it instead of just moving it.
+    if ctx.input(|i| i.pointer.button_pressed(egui::PointerButton::Primary))
+        && over_close
+    {
         close = true;
     }
     close

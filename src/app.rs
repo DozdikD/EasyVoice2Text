@@ -264,6 +264,11 @@ pub struct App {
     pub hotkey_rx: mpsc::Receiver<(GlobalHotKeyEvent, bool)>,
     pub models: Models,
     pub quitting: bool,
+    /// Update restart: the moment (a short visible "Restarting" frame) at
+    /// which the app takes the normal exit path after the new build is
+    /// spawned — remove_tray + viewport close instead of a hard
+    /// process::exit that skipped them and left a ghost tray icon.
+    pub quit_at: Option<Instant>,
 }
 
 impl App {
@@ -452,6 +457,7 @@ impl App {
             hotkey_rx,
             models,
             quitting: false,
+            quit_at: None,
             settings,
         }
     }
@@ -525,6 +531,12 @@ pub fn apply_theme_now(a: &mut App, ctx: &Context) {
 /// stays; it only acts while mode == Capture.
 pub fn start_capture() {
     let a = app();
+    // An in-flight recording ends first (same contract as select_lang):
+    // capture mode would otherwise freeze the session mid-decode and the
+    // final text would only paste after the hotkey is set.
+    if a.mode() == Mode::Recording {
+        finish_recording();
+    }
     let u = crate::i18n::ui(&a.settings.lang);
     a.set_mode(Mode::Capture);
     a.capture_preview.clear();
@@ -545,6 +557,10 @@ pub fn end_capture(hk: Option<HotKey>) {
         let _ = a.manager.unregister(old);
         match a.manager.register(hk) {
             Ok(()) => {
+                // Show the ACTIVE combination; it must survive the mode
+                // flip back to Idle for a moment. (Before the move below.)
+                a.capture_preview = hk.to_string();
+                a.preview_until = Some(Instant::now() + Duration::from_millis(PREVIEW_MS));
                 a.rec_hotkey = hk;
                 a.settings.hotkey = hk;
                 a.settings.save();
@@ -557,6 +573,10 @@ pub fn end_capture(hk: Option<HotKey>) {
                 } else {
                     crate::i18n::fill(u.hotkey_rollback_fail, &[&old])
                 };
+                // Preview what actually stayed active (the old hotkey),
+                // not the rejected one.
+                a.capture_preview = old.to_string();
+                a.preview_until = Some(Instant::now() + Duration::from_millis(PREVIEW_MS));
                 log_line(&format!(
                     "{}, {}",
                     crate::i18n::fill(u.hotkey_not_reg, &[&e]),
@@ -579,8 +599,9 @@ pub fn toggle_recording() {
 }
 
 /// Apply the found update: download, swap the exe, relaunch into it. The
-/// transfer runs on a worker thread (the UI keeps rendering); success exits
-/// this process once the new build is spawned, an error is logged.
+/// transfer runs on a worker thread (the UI keeps rendering); success arms
+/// the restart-exit (see quit_at) once the new build is spawned, an error
+/// is logged.
 pub fn do_update(a: &mut App) {
     if a.upd_status.is_some() {
         // An update is already running: extra clicks do nothing.
@@ -596,7 +617,9 @@ pub fn do_update(a: &mut App) {
     a.upd_status = Some(crate::update::Stage::Download(0, 0));
     std::thread::spawn(move || {
         match crate::update::apply(&tag, &lang) {
-            Ok(()) => std::process::exit(0),
+            // Success: apply() reported Stage::Restart, which arms quit_at
+            // on the UI side; the process exits through the normal path.
+            Ok(()) => {}
             Err(e) => {
                 log_line(&crate::i18n::fill(u.update_err, &[&e]));
                 crate::update::send_stage(crate::update::Stage::Failed(e));
@@ -740,7 +763,17 @@ pub fn finish_recording() {
             if cb.set_text(&text).is_ok() {
                 // Return focus to the window the user was dictating into,
                 // then send Ctrl+V so the text lands in its input field.
-                let target = a.target_hwnd.load(Ordering::Relaxed);
+                // Fresh launch with no prior external focus: the tracker
+                // never ran and start_recording only ever sees the
+                // widget's own window — fall back to whatever still has
+                // the foreground (the text is on the clipboard either way).
+                let mut target = a.target_hwnd.load(Ordering::Relaxed);
+                if target == 0 {
+                    let fg = foreground_hwnd();
+                    if fg != 0 && !own_hwnd(fg) {
+                        target = fg;
+                    }
+                }
                 let focused = set_foreground(target);
                 std::thread::sleep(Duration::from_millis(60));
                 let n = send_ctrl_v();
@@ -959,7 +992,15 @@ impl eframe::App for VoiceApp {
         // Update-pipeline stages: drive the status window (download %,
         // unpack, install, restart).
         while let Ok(st) = self.app.update_status_rx.try_recv() {
+            let restart = matches!(st, crate::update::Stage::Restart);
             self.app.upd_status = Some(st);
+            if restart {
+                // The relaunch cmd sleeps ~2 s before starting the new
+                // build; give the Restart frame a moment to show, then
+                // take the normal exit path (tray removal + viewport
+                // close) instead of the worker's hard process::exit.
+                self.app.quit_at = Some(Instant::now() + Duration::from_millis(600));
+            }
             ctx.request_repaint();
         }
 
@@ -1025,12 +1066,19 @@ impl eframe::App for VoiceApp {
                 && let Some(c) = vk_to_code(vk)
             {
                 let hk = HotKey::new(Some(mods), c);
-                // Show the pending combination on the widget; it must
-                // survive the mode flip back to Idle for a moment.
-                self.app.capture_preview = hk.to_string();
-                self.app.preview_until = Some(Instant::now() + Duration::from_millis(PREVIEW_MS));
+                // end_capture arms the preview itself — with the ACTIVE
+                // combination (the new hk, or the old one when the
+                // registration failed).
                 end_capture(Some(hk));
             }
+        }
+
+        // Update restart due: flip the normal exit path on (it flushes an
+        // in-flight recording, removes the tray icon and closes the
+        // viewport — none of which a hard process::exit did).
+        if self.app.quit_at.is_some_and(|t| Instant::now() >= t) {
+            self.app.quit_at = None;
+            self.app.quitting = true;
         }
 
         if self.app.quitting {
@@ -1222,6 +1270,12 @@ impl eframe::App for VoiceApp {
                     if self.app.voice_run >= VOICE_HOLD_SAMPLES && cd_ok {
                         self.app.voice_run = 0;
                         start_recording();
+                        // The chunks still in the channel belong to the
+                        // recording now: leave them for the Recording
+                        // branch (next frame) instead of feeding them
+                        // into the pre-roll that start_recording just
+                        // consumed.
+                        break;
                     }
                 } else {
                     self.app.voice_gap += chunk.len();

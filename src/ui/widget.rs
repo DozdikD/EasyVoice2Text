@@ -53,7 +53,9 @@ fn palette(light: bool) -> Palette {
 /// Premultiplied sRGBA (the mesh vertex format egui expects).
 fn premul(rgb: [u8; 3], a: f32) -> Color32 {
     let a = a.clamp(0.0, 1.0);
-    Color32::from_rgba_unmultiplied(
+    // from_rgba_unmultiplied would premultiply AGAIN (rgb·a²): the rgb is
+    // already scaled by a here, so take the premultiplied constructor.
+    Color32::from_rgba_premultiplied(
         (rgb[0] as f32 * a) as u8,
         (rgb[1] as f32 * a) as u8,
         (rgb[2] as f32 * a) as u8,
@@ -240,6 +242,14 @@ pub fn draw_widget(a: &mut App, ctx: &Context, ui: &mut egui::Ui) {
                     // (The collapse paths reset menu_open up front, so the
                     // menu never comes back with the widget.)
                     crate::ui::menu::set_menu_visible(ctx, false);
+                    // Same orphan class: the update toast would stay
+                    // floating where the hidden widget was.
+                    if crate::win32::glass_window_exists("v2t_upd") {
+                        ctx.send_viewport_cmd_to(
+                            egui::ViewportId::from_hash_of("v2t_upd"),
+                            ViewportCommand::Visible(false),
+                        );
+                    }
                     (0.0, 0.0)
                 } else {
                     // pop = 1 - s keeps sc = 0.35 + 0.65 * pop inside the
@@ -358,7 +368,7 @@ pub fn draw_widget(a: &mut App, ctx: &Context, ui: &mut egui::Ui) {
         let lw = 2.0 + a.lvl_smooth.clamp(0.0, 1.0) * 5.0;
         painter.circle_stroke(center, rr, egui::Stroke::new(lw, c32(rgb, al)));
         if a.rec_fade > 0.02 {
-            // Sonar ripples: three phase-offset rings expanding outward with
+            // Sonar ripples: four phase-offset rings expanding outward with
             // ease-out deceleration, thinning and fading as they travel; each
             // ripple gets a soft glow pass under a crisp one. Light theme:
             // vivid red pops on the milky tile; dark theme: pale rose glows
@@ -482,7 +492,10 @@ pub fn draw_widget(a: &mut App, ctx: &Context, ui: &mut egui::Ui) {
             if let Some(r) = ctx.input(|i| i.viewport().outer_rect) {
                 // Any real movement marks the release as a drag.
                 if let Some(prev) = a.drag_prev
-                    && (r.min - prev).length() > 0.5
+                    // 1.5 pt: at 175% DPI one physical px of DWM jitter is
+                    // ~0.57 pt, so a 0.5 threshold flagged plain clicks as
+                    // drags. Real drags move several pt per frame.
+                    && (r.min - prev).length() > 1.5
                 {
                     a.drag_moved = true;
                 }
@@ -552,8 +565,18 @@ pub fn draw_hint(a: &mut App, ctx: &Context) {
     let wr = widget_rect(ctx);
     // Whole-virtual-desktop rect in points (multi-monitor safe: a single
     // monitor's size would misplace the hint on a second screen).
-    let screen = screen_rect_pt(ctx);
-    let (w, h) = (200.0, 34.0);
+    let screen = screen_rect_pt(ctx, egui::ViewportId::from_hash_of("v2t_hint"));
+    // Size the tooltip to its content: the fixed 200 pt width clipped the
+    // longer EN/RU voice strings ("Speak — it records itself · ...").
+    let hint = {
+        let u = crate::i18n::ui(&a.settings.lang);
+        if a.settings.voice_mode {
+            u.gesture_hint_voice
+        } else {
+            u.gesture_hint
+        }
+    };
+    let (w, h) = ((hint.chars().count() as f32 * 6.5 + 28.0).clamp(200.0, 460.0), 34.0);
     let x = if wr.max.x + 8.0 + w <= screen.max.x {
         wr.max.x + 8.0
     } else {
@@ -599,12 +622,6 @@ pub fn draw_hint(a: &mut App, ctx: &Context) {
                 )
                 .show(ui, |ui| {
                     ui.centered_and_justified(|ui| {
-                        let u = crate::i18n::ui(&a.settings.lang);
-                        let hint = if a.settings.voice_mode {
-                            u.gesture_hint_voice
-                        } else {
-                            u.gesture_hint
-                        };
                         ui.label(egui::RichText::new(hint).color(fg).size(12.0));
                     });
                 });
@@ -666,7 +683,7 @@ pub fn draw_update_toast(a: &mut App, ctx: &Context) {
     }
     ctx.send_viewport_cmd_to(vp, ViewportCommand::Visible(true));
     let wr = widget_rect(ctx);
-    let screen = screen_rect_pt(ctx);
+    let screen = screen_rect_pt(ctx, vp);
     let light = a.theme_light;
     let u = crate::i18n::ui(&a.settings.lang);
     let text = crate::i18n::fill(u.update_toast, &[&tag]);
@@ -863,7 +880,7 @@ pub fn draw_update_status(a: &mut App, ctx: &Context) {
     // resizes mid-update, and the (possibly blank) detail line keeps its
     // slot so the layout stays put.
     let (w, h) = (320.0, 122.0);
-    let screen = screen_rect_pt(ctx);
+    let screen = screen_rect_pt(ctx, egui::ViewportId::from_hash_of("v2t_updst"));
     let pos = egui::pos2(screen.center().x - w / 2.0, screen.center().y - h / 2.0);
     let mut builder = egui::ViewportBuilder::default()
         .with_title("v2t_updst")

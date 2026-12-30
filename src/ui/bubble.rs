@@ -40,28 +40,6 @@ pub fn draw_bubble(a: &mut App, ctx: &Context) {
     }
     // Back from a hidden status window: make sure the viewport is shown.
     ctx.send_viewport_cmd_to(bubble_vp(), ViewportCommand::Visible(true));
-    // Anchor next to the widget window.
-    let wr = widget_rect(ctx);
-    let sr = screen_rect_pt(ctx);
-    let h = a.bubble_h.clamp(44.0, MAX_H);
-    // Prefer above the widget; flip below when the screen edge is hit.
-    let y = if wr.min.y - h - 10.0 >= sr.min.y + 8.0 {
-        wr.min.y - h - 10.0
-    } else {
-        // Flip below; clamp to the bottom edge too when that side is
-        // tight as well (widget near the bottom of the screen).
-        (wr.max.y + 10.0).min((sr.max.y - h - 8.0).max(sr.min.y + 8.0))
-    };
-    let x = (wr.center().x - W / 2.0).clamp(sr.min.x + 8.0, (sr.max.x - W - 8.0).max(sr.min.x + 8.0));
-    let builder = ViewportBuilder::default()
-        .with_title(BUBBLE_TITLE)
-        .with_position(Pos2::new(x, y))
-        .with_inner_size(Vec2::new(W, h))
-        .with_resizable(false)
-        .with_decorations(false)
-        .with_transparent(true)
-        .with_always_on_top()
-        .with_taskbar(false);
 
     let (fill, stroke) = glass_tint(a.theme_light);
     let col = if a.theme_light {
@@ -106,18 +84,23 @@ pub fn draw_bubble(a: &mut App, ctx: &Context) {
     // loop (window grows -> measure grows -> window grows) that visibly
     // inflated the card and walked the line upward.
     let mut row_w = 0.0;
+    // Reserved width of the blinking caret: reserving it keeps the line
+    // centred while the caret blinks (no per-blink jitter) and stops the
+    // text from wrapping under it.
+    let mut caret_w = 0.0;
     if welcome {
-        let wrap_w = (W - 24.0).max(40.0);
+        let semibold = || {
+            egui::FontId::new(17.0, egui::FontFamily::Name("Segoe UI Semibold".into()))
+        };
+        caret_w = ctx
+            .fonts_mut(|f| {
+                f.layout("▍".to_string(), semibold(), egui::Color32::WHITE, 200.0)
+                    .size()
+                    .x
+            });
+        let wrap_w = (W - 24.0 - caret_w).max(40.0);
         let gal = ctx.fonts_mut(|f| {
-            f.layout(
-                text.to_string(),
-                egui::FontId::new(
-                    17.0,
-                    egui::FontFamily::Name("Segoe UI Semibold".into()),
-                ),
-                egui::Color32::WHITE,
-                wrap_w,
-            )
+            f.layout(text.to_string(), semibold(), egui::Color32::WHITE, wrap_w)
         });
         let size = gal.size();
         if size.y > 0.5 {
@@ -126,6 +109,30 @@ pub fn draw_bubble(a: &mut App, ctx: &Context) {
         row_w = size.x;
         a.bubble_h = (a.welcome_h + 36.0).clamp(44.0, MAX_H);
     }
+    // Anchor next to the widget window. (Built AFTER the welcome
+    // measurement above: the welcome block updates a.bubble_h, and a
+    // viewport built before that would be born at the stale height.)
+    let wr = widget_rect(ctx);
+    let sr = screen_rect_pt(ctx, bubble_vp());
+    let h = a.bubble_h.clamp(44.0, MAX_H);
+    // Prefer above the widget; flip below when the screen edge is hit.
+    let y = if wr.min.y - h - 10.0 >= sr.min.y + 8.0 {
+        wr.min.y - h - 10.0
+    } else {
+        // Flip below; clamp to the bottom edge too when that side is
+        // tight as well (widget near the bottom of the screen).
+        (wr.max.y + 10.0).min((sr.max.y - h - 8.0).max(sr.min.y + 8.0))
+    };
+    let x = (wr.center().x - W / 2.0).clamp(sr.min.x + 8.0, (sr.max.x - W - 8.0).max(sr.min.x + 8.0));
+    let builder = ViewportBuilder::default()
+        .with_title(BUBBLE_TITLE)
+        .with_position(Pos2::new(x, y))
+        .with_inner_size(Vec2::new(W, h))
+        .with_resizable(false)
+        .with_decorations(false)
+        .with_transparent(true)
+        .with_always_on_top()
+        .with_taskbar(false);
     crate::win32::style_glass_once(BUBBLE_TITLE, a.theme_light, 200, &mut a.bubble_styled);
     ctx.show_viewport_immediate(bubble_vp(), builder, |ui, _class| {
         // CentralPanel (not Frame) on purpose: it always covers the whole
@@ -188,7 +195,9 @@ pub fn draw_bubble(a: &mut App, ctx: &Context) {
                     // bubble is born at final size, so typing never
                     // resizes it.
                     let top = ((avail - a.welcome_h) / 2.0).max(0.0);
-                    let cx = ((W - 24.0 - row_w) / 2.0).max(0.0);
+                    // Centre text AND caret together (caret_w reserved
+                    // above): the line never shifts while the caret blinks.
+                    let cx = ((W - 24.0 - row_w - caret_w) / 2.0).max(0.0);
                     let acc = ui.visuals().hyperlink_color;
                     // Exit: text and caret fade together with the card
                     // frame (welcome_p dips below 1 only on the way out;

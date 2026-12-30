@@ -39,7 +39,7 @@ fn has_tzf(m: &std::path::Path) -> bool {
     std::fs::read_dir(m)
         .map(|rd| {
             rd.filter_map(|e| e.ok())
-                .any(|e| e.path().extension().is_some_and(|x| x == "tzf"))
+                .any(|e| e.path().extension().is_some_and(|x| x.eq_ignore_ascii_case("tzf")))
         })
         .unwrap_or(false)
 }
@@ -62,7 +62,7 @@ fn packs() -> Vec<PathBuf> {
             .map(|rd| {
                 rd.filter_map(|e| e.ok())
                     .map(|e| e.path())
-                    .filter(|p| p.extension().is_some_and(|x| x == "tzf"))
+                    .filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("tzf")))
                     .collect()
             })
             .unwrap_or_default();
