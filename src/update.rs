@@ -418,37 +418,30 @@ pub fn apply(_tag: &str, lang: &str) -> Result<(), String> {
     // fail with a sharing violation; the delayed cmd line retries after the
     // restart, when no holder is left.
     let _ = std::fs::remove_file(&old);
-    // cmd.exe expands %VAR% inside the line, but collapses %% to % ONLY in
-    // batch files — on a plain `cmd /C` line the doubled percents survive
-    // as-is and a literal % in the path (C:\Up%date%\...) breaks both
-    // `start` and `del`. Write the line into a temp .bat, where the %%
-    // escaping works as intended, and run that. The bat lives in the
-    // per-process update dir, removed at the next apply().
-    let esc = |p: &std::path::Path| p.display().to_string().replace('%', "%%");
+    // The bat carries NO paths of its own: exe and old arrive through the
+    // environment (Command::env passes values as native UTF-16), so the bat
+    // body is pure ASCII and its file encoding never matters — cmd.exe
+    // reads batch files as single-byte ANSI and does NOT honour a UTF-16
+    // BOM (FF FE glues onto the first command and no 0D 0A pair survives:
+    // the whole bat becomes one broken line). Inside the bat the %VAR%
+    // expansion inserts the value literally: spaces, %, &, !, ( ) in the
+    // paths all survive. The bat lives in the per-process update dir,
+    // removed at the next apply().
     let bat = dir.join("relaunch.bat");
-    let body = format!(
-        "@ping -n 3 127.0.0.1 >NUL & start \"\" \"{}\" & del /q \"{}\" 2>NUL\r\n",
-        esc(&exe),
-        esc(&old)
-    );
-    // cmd.exe reads a batch file with the OEM code page unless it opens with
-    // a UTF-16LE BOM: a non-ASCII path (Cyrillic user name) would arrive as
-    // mojibake and `start` would silently fail. Encode with the BOM so the
-    // path survives.
-    let mut bytes: Vec<u8> = vec![0xFF, 0xFE];
-    for u in body.encode_utf16() {
-        bytes.extend_from_slice(&u.to_le_bytes());
-    }
-    std::fs::write(&bat, bytes)
-        .map_err(|e| e.to_string())?;
+    std::fs::write(
+        &bat,
+        b"@ping -n 3 127.0.0.1 >NUL & start \"\" \"%EV2T_EXE%\" & del /q \"%EV2T_OLD%\" 2>NUL\r\n",
+    )
+    .map_err(|e| e.to_string())?;
     // raw_arg: cmd parses the bat path itself; Rust's usual quoting would
-    // escape the inner quotes as \" and cmd would choke on them.
+    // escape the inner quotes as \" and cmd would choke on them. The path
+    // stays RAW — on a `cmd /C` line doubled percents do NOT collapse back
+    // to singles, so escaping % here would break the lookup itself.
     let mut c = cmd("cmd");
-    c.raw_arg("/C")
-        // The bat path gets the same % escaping as the paths INSIDE the
-        // bat: a temp dir under a username containing % would otherwise
-        // arrive at cmd half-eaten as a variable reference.
-        .raw_arg(format!("\"{}\"", esc(&bat)))
+    c.env("EV2T_EXE", &exe)
+        .env("EV2T_OLD", &old)
+        .raw_arg("/C")
+        .raw_arg(format!("\"{}\"", bat.display()))
         .spawn()
         .map_err(|e| e.to_string())?;
     // Announce the restart only AFTER the cmd actually spawned: a spawn

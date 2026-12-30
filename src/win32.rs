@@ -330,7 +330,7 @@ unsafe extern "system" fn glass_subclass_proc(
         };
         let orig = ORIG_PROCS
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .as_ref()
             .and_then(|m| m.get(&(hwnd as usize)))
             .copied();
@@ -680,6 +680,14 @@ unsafe extern "system" fn kbd_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT
         if code >= 0 {
             let k = &*(lp as *const KBDLLHOOKSTRUCT);
             if app().mode() == Mode::Capture {
+                // An injected event (the paste worker's own Ctrl+V) must
+                // REACH the target window: swallowing it would leave the
+                // dictated text sitting in the clipboard while the capture
+                // combo assembles around it. It also skips the capture
+                // feed — the paste keystrokes are not hotkey input.
+                if (k.flags & LLKHF_INJECTED) != 0 {
+                    return CallNextHookEx(std::ptr::null_mut(), code, wp, lp);
+                }
                 // Modifiers are read HERE, on the hook thread, at the moment
                 // of the event: reading them later on the UI thread would
                 // miss a modifier released within the same frame.
@@ -716,7 +724,7 @@ pub fn start_hook_thread(app_ptr: AppPtr, tx: mpsc::Sender<(u32, Modifiers)>, ct
         unsafe {
             if SetWindowsHookExW(WH_KEYBOARD_LL, Some(kbd_hook), std::ptr::null_mut(), 0).is_null()
             {
-                let u = crate::i18n::ui(&crate::app::app().settings.lang);
+                let u = crate::i18n::ui(&hook_lang());
                 crate::app::log_line(&crate::i18n::fill(
                     u.hook_err,
                     &[&GetLastError()],
@@ -778,7 +786,7 @@ pub fn start_hook_thread(app_ptr: AppPtr, tx: mpsc::Sender<(u32, Modifiers)>, ct
                 if h != 0 {
                     let icon = mic_icon();
                     if icon != 0 {
-                        let u = crate::i18n::ui(&crate::app::app().settings.lang);
+                        let u = crate::i18n::ui(&hook_lang());
                         let mut tip = [0u16; 128];
                         let t: Vec<u16> =
                             u.tray_tip.encode_utf16().chain(Some(0)).collect();
@@ -824,10 +832,17 @@ pub fn start_hook_thread(app_ptr: AppPtr, tx: mpsc::Sender<(u32, Modifiers)>, ct
                     .saturating_sub(HOOK_TICK.load(std::sync::atomic::Ordering::Relaxed))
                     > 400
             };
-            if cap && hook_silent {
+            if cap {
                 for vk in 0..=254i32 {
                     let down = key_down(vk);
-                    if down && !last[vk as usize] {
+                    let was = last[vk as usize];
+                    last[vk as usize] = down;
+                    // Send only while the hook has gone quiet: with a live
+                    // chain the hook itself delivers the keypress, and the
+                    // poll must still TRACK it (so a key pressed while the
+                    // chain was alive is not re-sent as a duplicate the
+                    // moment the chain dies mid-hold).
+                    if down && !was && hook_silent {
                         // Same as the LL hook: snapshot the modifiers on
                         // this thread while the key (and its modifiers) are
                         // still physically held.
@@ -841,7 +856,6 @@ pub fn start_hook_thread(app_ptr: AppPtr, tx: mpsc::Sender<(u32, Modifiers)>, ct
                         // while still held.
                         ctx.request_repaint();
                     }
-                    last[vk as usize] = down;
                 }
             }
             std::thread::sleep(std::time::Duration::from_millis(5));
@@ -1107,7 +1121,7 @@ pub unsafe fn make_mic_icon() -> usize {
     unsafe { SetLastError(0) };
     let icon = unsafe { CreateIconIndirect(&ii) };
     if icon.is_null() {
-        let u = crate::i18n::ui(&crate::app::app().settings.lang);
+        let u = crate::i18n::ui(&hook_lang());
         crate::app::log_line(&crate::i18n::fill(u.icon_err, &[&unsafe { GetLastError() }]));
     }
     // CreateIconIndirect copies both bitmaps: release the DIB sections and
@@ -1120,13 +1134,19 @@ pub unsafe fn make_mic_icon() -> usize {
     icon as usize
 }
 
+/// The UI language for hook-thread output: LANG_MIRROR, which select_lang
+/// keeps in sync, instead of a raw `settings.lang` read — the hook thread
+/// must not tear the String (ptr+len) against the UI thread's write.
+fn hook_lang() -> String {
+    crate::app::LANG_MIRROR
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+}
+
 /// Log a tray-window creation failure with the last error code.
-///
-/// NOTE: reads `settings.lang` without synchronization — the UI thread may
-/// be writing it in `select_lang`. Benign in practice: the hook thread only
-/// gets here on the rare error paths (and at startup, before the UI runs).
 fn tray_err() {
-    let u = crate::i18n::ui(&crate::app::app().settings.lang);
+    let u = crate::i18n::ui(&hook_lang());
     crate::app::log_line(&crate::i18n::fill(u.tray_err, &[&unsafe { GetLastError() }]));
 }
 
@@ -1172,7 +1192,7 @@ unsafe fn create_tray() {
         tray_err();
         return;
     }
-    let u = crate::i18n::ui(&crate::app::app().settings.lang);
+    let u = crate::i18n::ui(&hook_lang());
     let mut tip = [0u16; 128];
     let t: Vec<u16> = u.tray_tip.encode_utf16().chain(Some(0)).collect();
     for (i, c) in t.iter().take(127).enumerate() {
@@ -1208,7 +1228,7 @@ pub fn refresh_tray_tip() {
         return;
     }
     let mut tip = [0u16; 128];
-    let t: Vec<u16> = crate::i18n::ui(&crate::app::app().settings.lang)
+    let t: Vec<u16> = crate::i18n::ui(&hook_lang())
         .tray_tip
         .encode_utf16()
         .chain(Some(0))

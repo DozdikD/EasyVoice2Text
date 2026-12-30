@@ -442,10 +442,18 @@ fn menu_body(a: &mut App, ui: &mut egui::Ui, ctx: &Context, close: &mut bool) {
             .range(CUSTOM_GRACE_SECS.clone())
             .speed(1)
             .suffix(u.sec_unit);
-        if ui.add(dv).changed() {
+        let resp = ui.add(dv);
+        if resp.changed() {
             a.settings.custom_grace_ms = secs * 1000;
             a.settings.grace_ms = a.settings.custom_grace_ms;
-            a.settings.save();
+            // Live-apply while dragging (the value already mutates through
+            // `secs`), but persist ONCE on release or for a typed value —
+            // a drag changes the number every frame and would rewrite the
+            // ini ~60×/s otherwise (same class the mic_sens slider avoids
+            // with its drag_stopped save).
+            if !resp.dragged() || resp.drag_stopped() {
+                a.settings.save();
+            }
         }
     }
 
@@ -790,6 +798,10 @@ fn menu_body(a: &mut App, ui: &mut egui::Ui, ctx: &Context, close: &mut bool) {
             // Restoring from the tray brings the widget back without the
             // menu: right-click opens it again.
             set_menu_visible(ctx, false);
+            // The hint's 5 s timer does not tick while the root is hidden:
+            // hide it here too, or it stays orphaned on screen until the
+            // next restore (which would re-show it anyway).
+            set_hint_visible(ctx, false);
         }
         // Restoring plays the spawn animation like the tray toggle does;
         // the resting spot comes from the collapse preset or a capture.

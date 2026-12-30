@@ -612,6 +612,14 @@ pub fn draw_widget(a: &mut App, ctx: &Context, ui: &mut egui::Ui) {
 /// the first widget click or after 5 s.
 pub fn draw_hint(a: &mut App, ctx: &Context) {
     if a.hint_done || a.welcome_at.is_some() {
+        // The restore paths re-command the hint visible unconditionally
+        // (set_hint_visible(true)): hide it again here while the window
+        // exists, or a dismissed/timed-out hint resurrects with its stale
+        // content and nobody ever hides it again (same orphan class as
+        // the toast/bubble guards).
+        if crate::win32::glass_window_exists("v2t_hint") {
+            crate::ui::shared::set_hint_visible(ctx, false);
+        }
         return;
     }
     if !a.settings.hint_enabled {

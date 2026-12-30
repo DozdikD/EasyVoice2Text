@@ -756,9 +756,10 @@ static PASTE_PENDING: AtomicUsize = AtomicUsize::new(0);
 static PASTE_WAIT_SINCE: AtomicU64 = AtomicU64::new(u64::MAX);
 
 /// Exit-gate guard: decrements PASTE_PENDING on drop, so a paste worker
-/// that panics mid-body still releases the quit path — a stuck counter
-/// would hang the exit forever (the gate has no timeout). Declared first
-/// inside the worker so it drops last, after the lock guard.
+/// that panics mid-body still releases the quit path — without it a stuck
+/// counter would hang the exit (the gate's 2 s cap is the other half of
+/// the protection, for a wedged-but-alive worker). Declared first inside
+/// the worker so it drops last, after the lock guard.
 struct PastePending;
 impl Drop for PastePending {
     fn drop(&mut self) {
@@ -1503,7 +1504,7 @@ impl eframe::App for VoiceApp {
             || self
                 .app
                 .update_toast_until
-                .is_some_and(|t| std::time::Instant::now() < t)
+                .is_some_and(|t| t.elapsed().as_secs_f32() < 20.0)
             || self.app.welcome_at.is_some();
         ctx.request_repaint_after(Duration::from_millis(if animating {
             16
