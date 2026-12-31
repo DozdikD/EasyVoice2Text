@@ -215,7 +215,12 @@ pub fn check(applied: &str) -> Check {
     else {
         return Check::Failed;
     };
-    if new > cur && tag != applied {
+    // Case-insensitive tag compare: a re-uploaded release can flip the
+    // tag's case (v1.6.0 -> V1.6.0); ver() accepts both, and a
+    // byte-compare would re-offer the same version on every periodic
+    // check (and rewrite applied_tag with the new case, keeping the
+    // loop alive whenever the case flips again).
+    if new > cur && !tag.eq_ignore_ascii_case(applied) {
         Check::New(tag)
     } else {
         Check::UpToDate

@@ -275,6 +275,13 @@ pub fn open_mic() {
     // the mic stays absent, so the line is logged on the ok→fail transition
     // only: otherwise the console history fills with identical mic_none
     // rows and the startup lines get evicted.
+    // Clear the stale stream too: when EVERY candidate failed build or
+    // play, the old one is dead (device gone) or bound to the device that
+    // just failed — keeping it as Some would leave logic()'s no_stream
+    // retry gate dark forever (a one-shot StreamInvalidated is already
+    // spent) and the audio silent until the next event. None re-arms the
+    // 1 s retry loop; the next pass re-walks the candidate list.
+    a.stream = None;
     if !MIC_NONE_LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
         log_line(&crate::i18n::fill(u.mic_none, &[&last_err]));
     }

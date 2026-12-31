@@ -48,7 +48,32 @@ impl Sfx {
     /// no device exists: the app then runs silent instead of failing.
     pub fn new(host: &cpal::Host) -> Option<Sfx> {
         let device = host.default_output_device()?;
-        let cfg = device.default_output_config().ok()?.config();
+        // The drain callback is typed &mut [f32]: build_output_stream
+        // fails on a device whose default config is S16/etc., which
+        // would silence the blips entirely (None = the app runs mute).
+        // Prefer an F32 config from the supported list (the WASAPI mix
+        // always offers one); the device default stays as the fallback.
+        // The range carries no sample rate, so reuse the default one
+        // when it fits the F32 range, else the range's own minimum.
+        let def = device.default_output_config().ok();
+        let cfg = device
+            .supported_output_configs()
+            .ok()
+            .and_then(|mut v| {
+                v.find(|c| c.sample_format() == cpal::SampleFormat::F32)
+                    .and_then(|range| {
+                        let rate = def
+                            .as_ref()
+                            .map(|c| c.sample_rate())
+                            .unwrap_or_else(|| range.max_sample_rate());
+                        range
+                            .try_with_sample_rate(rate)
+                            .or_else(|| range.try_with_sample_rate(range.min_sample_rate()))
+                    })
+            })
+            .map(|c| c.config())
+            .or_else(|| def.map(|c| c.config()));
+        let cfg = cfg?;
         let queue: Arc<Mutex<VecDeque<f32>>> = Arc::new(Mutex::new(VecDeque::new()));
         let q = queue.clone();
         let stream = device

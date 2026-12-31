@@ -170,10 +170,16 @@ pub fn draw_widget(a: &mut App, ctx: &Context, ui: &mut egui::Ui) {
     if grab {
         // A press on the very first spawn frame can arrive before the base
         // is captured (the capture below runs later in this same pass):
-        // fall back to the persisted resting spot so the grab still snaps
-        // the window home instead of leaving a mid-slide offset that the
-        // release then persists as the new resting spot.
-        let base = a.spawn_base.or_else(|| rest_pos(a, ctx));
+        // fall back to the persisted resting spot, or — before the first
+        // drag ever persisted one — to the window's CURRENT position, so
+        // the grab always snaps somewhere coherent instead of cancelling
+        // the slide mid-way and freezing the widget 30 pt low for good
+        // (the next cycles would then capture the offset spot as their
+        // base and drift further each time).
+        let base = a
+            .spawn_base
+            .or_else(|| rest_pos(a, ctx))
+            .or_else(|| ctx.input(|i| i.viewport().outer_rect).map(|r| r.min));
         if let Some(base) = base {
             ctx.send_viewport_cmd(ViewportCommand::OuterPosition(base));
             // The snap to the resting spot would read as window travel and
@@ -744,6 +750,13 @@ pub fn draw_hint(a: &mut App, ctx: &Context) {
     if a.upd_status.is_some() {
         if crate::win32::glass_window_exists("v2t_hint") {
             crate::ui::shared::set_hint_visible(ctx, false);
+        }
+        // Same budget freeze as the hidden-root gate above: the status
+        // window keeps the root pass alive, so without the re-arm a
+        // long update would burn the 5 s of hint time and the restore
+        // below would flash a window that is already expired.
+        if a.hint_at.is_some() {
+            a.hint_at = Some(std::time::Instant::now());
         }
         return;
     }

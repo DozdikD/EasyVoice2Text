@@ -813,6 +813,11 @@ fn menu_body(a: &mut App, ui: &mut egui::Ui, ctx: &Context, close: &mut bool) {
             set_widget_visible(ctx, a.mode() == Mode::Recording);
             set_log_visible(ctx, false);
             set_hint_visible(ctx, false);
+            // Mirror the visibility this path just applied (same
+            // invariant the hide_mic path keeps): the generic vis-sync
+            // would otherwise see a stale Some(true) and think the root
+            // is still on screen after the update hid it.
+            a.vis_synced = Some(a.mode() == Mode::Recording);
             // Guard like every other hide call: commanding a never-shown
             // viewport would materialise an untitled default state.
             if crate::win32::glass_window_exists(crate::win32::BUBBLE_TITLE) {

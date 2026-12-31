@@ -63,24 +63,42 @@ pub fn set_dpi_awareness() {
 /// the FIRST instance; a second launch finds it held and exits quietly. The
 /// handle is leaked on purpose — it must live for the whole process.
 pub fn first_instance() -> bool {
-    use windows_sys::Win32::System::Threading::CreateMutexW;
     use windows_sys::Win32::Foundation::ERROR_ALREADY_EXISTS;
-    unsafe {
-        let name = widestr("Local\\EasyVoice2Text.SingleInstance");
-        // Clear the stale error first: GetLastError reflects the LAST
-        // failed call, so a leftover error from earlier startup code would
-        // misreport ERROR_ALREADY_EXISTS.
-        SetLastError(0);
-        let h = CreateMutexW(std::ptr::null_mut(), 1, name.as_ptr());
-        if h.is_null() {
-            return true; // mutex failed: let the app run anyway
+    use windows_sys::Win32::System::Threading::CreateMutexW;
+    // Restart race: the update bat relaunches after ~2 s (ping), but the
+    // old process can still be winding down — a paste worker holding the
+    // 2 s exit cap releases the mutex right around the child's
+    // CreateMutexW. A quiet exit on the first ERROR_ALREADY_EXISTS would
+    // lose the update relaunch entirely, so retry for ~1.5 s before
+    // believing we are the second instance. A genuine double launch just
+    // pays the same wait once.
+    for attempt in 0..6u32 {
+        let already = unsafe {
+            let name = widestr("Local\\EasyVoice2Text.SingleInstance");
+            // Clear the stale error first: GetLastError reflects the LAST
+            // failed call, so a leftover error from earlier startup code
+            // would misreport ERROR_ALREADY_EXISTS.
+            SetLastError(0);
+            let h = CreateMutexW(std::ptr::null_mut(), 1, name.as_ptr());
+            if h.is_null() {
+                return true; // mutex failed: let the app run anyway
+            }
+            let already = GetLastError() == ERROR_ALREADY_EXISTS;
+            // The handle is a raw pointer (no Drop): it simply stays open
+            // for the process lifetime, which is exactly what the mutex
+            // needs.
+            let _ = h;
+            already
+        };
+        if !already {
+            return true;
         }
-        let already = GetLastError() == ERROR_ALREADY_EXISTS;
-        // The handle is a raw pointer (no Drop): it simply stays open for
-        // the process lifetime, which is exactly what the mutex needs.
-        let _ = h;
-        !already
+        if attempt == 5 {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(300));
     }
+    false
 }
 
 /// Modal error dialog for the pre-window phase: with the windows subsystem
