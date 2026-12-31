@@ -152,7 +152,13 @@ pub fn draw_widget(a: &mut App, ctx: &Context, ui: &mut egui::Ui) {
     let grab = a.spawn_at.is_some()
         && ctx.input(|i| i.pointer.button_down(egui::PointerButton::Primary));
     if grab {
-        if let Some(base) = a.spawn_base {
+        // A press on the very first spawn frame can arrive before the base
+        // is captured (the capture below runs later in this same pass):
+        // fall back to the persisted resting spot so the grab still snaps
+        // the window home instead of leaving a mid-slide offset that the
+        // release then persists as the new resting spot.
+        let base = a.spawn_base.or_else(|| rest_pos(a));
+        if let Some(base) = base {
             ctx.send_viewport_cmd(ViewportCommand::OuterPosition(base));
             // The snap to the resting spot would read as window travel and
             // swallow the grab's release-click (and slide the window out
@@ -516,6 +522,14 @@ pub fn draw_widget(a: &mut App, ctx: &Context, ui: &mut egui::Ui) {
         if primary {
             if a.menu_open {
                 a.menu_open = false;
+                // Orphan guard: draw_menu's settle frame (the only
+                // consumer of menu_at/menu_ready) is gated by menu_open —
+                // leaving them set would keep the repaint gate pinned at
+                // 60 fps forever after a press-dismiss. The right-click
+                // toggle and the collapse-completion path clear these
+                // too.
+                a.menu_at = None;
+                a.menu_ready = false;
                 // This press dismisses the menu; the matching release-click
                 // must not also toggle a recording (menu_absorb below).
                 a.menu_absorb = true;
@@ -1053,16 +1067,26 @@ pub fn draw_update_status(a: &mut App, ctx: &Context) {
     let (w, h) = (320.0, 122.0);
     let screen = screen_rect_pt(ctx, egui::ViewportId::from_hash_of("v2t_updst"));
     let pos = egui::pos2(screen.center().x - w / 2.0, screen.center().y - h / 2.0);
+    // Birth-space conversion on the creation frame only (shared::
+    // to_birth_*): the fresh window's position/size are applied with the
+    // primary monitor's scale — without it, a centred status window lands
+    // off-centre and physically smaller under mixed DPI. No-op on equal
+    // scales.
+    let exists = crate::win32::glass_window_exists("v2t_updst");
     let mut builder = egui::ViewportBuilder::default()
         .with_title("v2t_updst")
         .with_decorations(false)
         .with_transparent(true)
         .with_always_on_top()
         .with_taskbar(false)
-        .with_inner_size(egui::vec2(w, h))
+        .with_inner_size(if exists {
+            egui::vec2(w, h)
+        } else {
+            to_birth_sz(ctx, egui::vec2(w, h))
+        })
         .with_resizable(false);
-    if !crate::win32::glass_window_exists("v2t_updst") {
-        builder = builder.with_position(pos);
+    if !exists {
+        builder = builder.with_position(to_birth_pt(ctx, pos));
     }
     ctx.show_viewport_immediate(
         egui::ViewportId::from_hash_of("v2t_updst"),

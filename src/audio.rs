@@ -45,6 +45,10 @@ static STREAM_ERR: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool
 /// re-fires the error callback every period and every reopen walks the whole
 /// candidate list, so the retry is rate-limited to once a second.
 static LAST_REOPEN_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// True once the degraded-start `mic_none` line has been logged: the retry
+/// loop re-enters open_mic every second while no mic exists, and only the
+/// first failure should reach the console (see the degraded branch below).
+static MIC_NONE_LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// True when a rate-limited reopen may fire: at most once per second
 /// (see LAST_REOPEN_MS). Consumes the slot. logic() uses this both for
@@ -249,6 +253,7 @@ pub fn open_mic() {
                         t3.elapsed(),
                         t_all.elapsed()
                     );
+                    MIC_NONE_LOGGED.store(false, std::sync::atomic::Ordering::Relaxed);
                     log_line(&crate::i18n::fill(u.mic_open, &[&name, &rate]));
                     return;
                 }
@@ -260,5 +265,11 @@ pub fn open_mic() {
         }
     }
     // Degraded start: no usable mic — log and run silent instead of dying.
-    log_line(&crate::i18n::fill(u.mic_none, &[&last_err]));
+    // The 1 s no-stream retry (logic) re-enters this path forever while
+    // the mic stays absent, so the line is logged on the ok→fail transition
+    // only: otherwise the console history fills with identical mic_none
+    // rows and the startup lines get evicted.
+    if !MIC_NONE_LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        log_line(&crate::i18n::fill(u.mic_none, &[&last_err]));
+    }
 }

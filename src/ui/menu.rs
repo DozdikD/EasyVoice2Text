@@ -835,7 +835,12 @@ fn menu_body(a: &mut App, ui: &mut egui::Ui, ctx: &Context, close: &mut bool) {
         a.settings.save();
         // Collapse to the tray: the console hides with the widget.
         set_widget_visible(ctx, !hide || rec);
-        set_log_visible(ctx, !hide);
+        // Show obeys the log_visible SETTING too: a console closed with ✕
+        // stays a hidden window whose draw is gated by that flag — forcing
+        // it visible here would leave an orphan frame on screen nobody
+        // repaints or hides (the other restore paths in app.rs use the
+        // flag as well).
+        set_log_visible(ctx, !hide && a.settings.log_visible);
         // Mirror the visibility this path just applied: the generic
         // vis-sync below would otherwise see the stale Some(true) and
         // arm a collapse animation on an already-hidden root — 60 fps of

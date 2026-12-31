@@ -1359,9 +1359,12 @@ impl eframe::App for VoiceApp {
         // (every candidate failed at launch → no stream → no error
         // callbacks ever fire) retries the whole list under the same 1 s
         // gate, so a headset plugged in after startup is still picked up.
-        let no_stream = self.app.stream.is_none();
-        if crate::audio::take_stream_err() || (no_stream && crate::audio::reopen_due()) {
-            crate::audio::open_mic();
+        // Skipped while quitting: the exit path is already flushing.
+        if !self.app.quitting {
+            let no_stream = self.app.stream.is_none();
+            if crate::audio::take_stream_err() || (no_stream && crate::audio::reopen_due()) {
+                crate::audio::open_mic();
+            }
         }
 
         // Update restart due: flip the normal exit path on (it flushes an

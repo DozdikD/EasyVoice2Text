@@ -1419,6 +1419,13 @@ pub fn remove_tray() {
         nid.uFlags = NIF_MESSAGE;
         unsafe { Shell_NotifyIconW(NIM_DELETE, &nid) };
     }
+    // Burn the retry budget: while the process is winding down the pump
+    // loop can still run one more iteration, and a pending retry (first
+    // NIM_ADD rejected by explorer, or mic_icon() still failing) would
+    // re-add the icon AFTER this delete — a ghost until hover. TRAY_ICON_OK
+    // latches both retry sites off with one store.
+    TRAY_ICON_OK.store(true, std::sync::atomic::Ordering::Relaxed);
+    TRAY_ICON_TRIES.store(6, std::sync::atomic::Ordering::Relaxed);
     // The shared HICON (MIC_ICON) is NOT destroyed here: the widget window
     // still references it through WM_SETICON until it closes a few frames
     // later, and destroying it now would garble the taskbar icon in the
