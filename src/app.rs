@@ -260,6 +260,12 @@ pub struct App {
     /// not persist the mid-slide spot (which would sink the resting spot
     /// by up to 30 pt for the next spawn/collapse cycle).
     pub drag_collapse: bool,
+    /// One-shot: the grab block's snap handoff armed the current gesture
+    /// at the resting spot (drag_prev/drag_start = base, zero snap delta).
+    /// The interaction section's rect watch must skip this frame — the
+    /// pre-snap outer_rect would otherwise overwrite the handoff and the
+    /// ~30 pt snap would read as window travel (a click becomes a drag).
+    pub drag_snap: bool,
     /// Set when a widget press dismissed the open settings menu: the
     /// matching release-click only closes the menu and must not also
     /// toggle a recording. Cleared at the start of every fresh gesture.
@@ -521,6 +527,7 @@ impl App {
             drag_prev: None,
             drag_start: None,
             drag_collapse: false,
+            drag_snap: false,
             menu_absorb: false,
             menu_open: false,
             menu_at: None,

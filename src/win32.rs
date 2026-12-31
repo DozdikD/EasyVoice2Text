@@ -838,11 +838,24 @@ pub fn start_hook_thread(app_ptr: AppPtr, tx: mpsc::Sender<(u32, Modifiers)>, ct
             }
             // Confirm a pending tray toggle: the double-click window passed
             // without a DBLCLK, so the click was a single click after all.
+            // CAS, not load+store: a second UP landing between the read
+            // and the clear would have its fresh timestamp wiped by a
+            // blind store(0), losing one of two slow "double" clicks.
+            // A failed CAS means UP2 overwrote the slot — the new pend
+            // confirms on a later iteration by its own schedule.
             let pend = TRAY_PEND_AT.load(std::sync::atomic::Ordering::Relaxed);
             if pend != 0
-                && unsafe { GetTickCount64() } - pend >= unsafe { GetDoubleClickTime() } as u64
+                && unsafe { GetTickCount64() } - pend
+                    >= unsafe { GetDoubleClickTime() } as u64
+                && TRAY_PEND_AT
+                    .compare_exchange(
+                        pend,
+                        0,
+                        std::sync::atomic::Ordering::Relaxed,
+                        std::sync::atomic::Ordering::Relaxed,
+                    )
+                    .is_ok()
             {
-                TRAY_PEND_AT.store(0, std::sync::atomic::Ordering::Relaxed);
                 TRAY_TOGGLE.store(true, std::sync::atomic::Ordering::Relaxed);
                 wake_ui();
             }

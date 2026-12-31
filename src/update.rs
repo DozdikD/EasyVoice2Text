@@ -16,6 +16,27 @@ fn cmd(prog: &str) -> Command {
     c
 }
 
+/// True while `pid` names a running process: OpenProcess fails for an
+/// unknown/dead one, and GetExitCodeProcess reports STILL_ACTIVE (259)
+/// for a live process, its exit code otherwise. Used by the apply()
+/// sweep to spare a concurrent instance's in-flight update tree.
+fn pid_alive(pid: u32) -> bool {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{
+        GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if h.is_null() {
+            return false;
+        }
+        let mut code = 0u32;
+        let ok = GetExitCodeProcess(h, &mut code) != 0;
+        CloseHandle(h);
+        ok && code == 259 // STILL_ACTIVE
+    }
+}
+
 const API: &str = "https://api.github.com/repos/DozdikD/EasyVoice2Text/releases/latest";
 
 /// Channel sender installed by main(): check workers report newer-release
@@ -413,14 +434,24 @@ pub fn apply(tag: &str, lang: &str) -> Result<(), String> {
     // Sweep the previous updates' trees first: each run leaves a
     // per-pid directory (zip + unpacked exe + models, ~80 MB) behind,
     // and a NEW process never revisits the old pid's directory — without
-    // this sweep every update leaks its tree into %TEMP% forever. A
-    // directory another process is still writing simply fails to remove
-    // (sharing violation) and survives, keeping the no-clobber promise
-    // below.
+    // this sweep every update leaks its tree into %TEMP% forever. Only
+    // DEAD pids' trees are removed: a live competitor (two sessions
+    // sharing %TEMP%, the single-instance mutex is per-session) may be
+    // mid-write with no open handle at this very moment, and a blind
+    // remove_dir_all would delete its zip/exe under it — the unpack has
+    // no retry left to recover. Unparseable names are leftovers of an
+    // older naming scheme and go.
     if let Ok(rd) = std::fs::read_dir(std::env::temp_dir()) {
         for e in rd.flatten() {
-            if e.file_name().to_string_lossy().starts_with("EasyVoice2Text-update-") {
-                let _ = std::fs::remove_dir_all(e.path());
+            let name = e.file_name().to_string_lossy().into_owned();
+            let Some(rest) = name.strip_prefix("EasyVoice2Text-update-") else {
+                continue;
+            };
+            match rest.parse::<u32>() {
+                Ok(pid) if pid_alive(pid) => {}
+                _ => {
+                    let _ = std::fs::remove_dir_all(e.path());
+                }
             }
         }
     }

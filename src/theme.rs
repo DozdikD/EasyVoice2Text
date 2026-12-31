@@ -139,17 +139,25 @@ pub fn install_fonts(ctx: &Context) {
     let mut dir = PathBuf::from(std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into()));
     dir.push("Fonts");
     let mut have = false;
-    for (key, file) in [
-        ("v2t.var", "SegUIVar.ttf"),
-        ("v2t.reg", "segoeui.ttf"),
-        ("v2t.semibold", "segoeuiz.ttf"),
-    ] {
-        if let Ok(bytes) = std::fs::read(dir.join(file)) {
-            defs.font_data.insert(
-                key.to_owned(),
-                std::sync::Arc::new(egui::FontData::from_owned(bytes)),
-            );
-            have = true;
+    let faces: [(&str, &[&str]); 3] = [
+        ("v2t.var", &["SegUIVar.ttf"]),
+        ("v2t.reg", &["segoeui.ttf"]),
+        // Semibold is seguisb.ttf; segoeuib.ttf (Bold) is a usable
+        // stand-in when the machine lacks it. segoeuiz.ttf is Bold
+        // ITALIC — it sat here by mistake and rendered the Heading
+        // style italic.
+        ("v2t.semibold", &["seguisb.ttf", "segoeuib.ttf"]),
+    ];
+    for (key, files) in faces {
+        for file in files {
+            if let Ok(bytes) = std::fs::read(dir.join(file)) {
+                defs.font_data.insert(
+                    key.to_owned(),
+                    std::sync::Arc::new(egui::FontData::from_owned(bytes)),
+                );
+                have = true;
+                break;
+            }
         }
     }
     if !have {
@@ -158,8 +166,8 @@ pub fn install_fonts(ctx: &Context) {
     // egui panics when a family references a font_data key that was never
     // loaded (a trimmed Windows may ship SegUIVar.ttf only), so every
     // family insert names a key that is actually present: regular prefers
-    // the static regular face, semibold the static bold one, and the
-    // variable font covers both roles as the fallback.
+    // the static regular face, semibold the static semibold/bold face,
+    // and the variable font covers both roles as the fallback.
     let loaded = |k: &str| defs.font_data.contains_key(k);
     let reg = ["v2t.reg", "v2t.var", "v2t.semibold"]
         .into_iter()

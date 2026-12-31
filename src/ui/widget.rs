@@ -187,6 +187,11 @@ pub fn draw_widget(a: &mut App, ctx: &Context, ui: &mut egui::Ui) {
             a.drag_moved = false;
             a.drag_collapse = false;
             a.menu_absorb = false;
+            // Tell the interaction section below to leave the handoff
+            // alone on this frame: the pre-snap outer_rect would
+            // overwrite drag_prev/drag_start and the snap itself would
+            // read as travel (see drag_snap's doc comment).
+            a.drag_snap = true;
         }
         a.spawn_at = None;
         a.spawn_base = None;
@@ -297,6 +302,12 @@ pub fn draw_widget(a: &mut App, ctx: &Context, ui: &mut egui::Ui) {
                     // welcome (0.8–7.3 s) would otherwise freeze it on
                     // screen until the next restore.
                     crate::ui::bubble::set_bubble_visible(ctx, false);
+                    // Same class again: the first-run hint (up to ~5 s
+                    // after the welcome) would stay orphaned on screen
+                    // while the widget sits in the tray. The restore
+                    // gates (`!hint_done`) still bring it back — this
+                    // only hides it for the hidden-root duration.
+                    crate::ui::shared::set_hint_visible(ctx, false);
                     (0.0, 0.0)
                 } else {
                     // pop = 1 - s keeps sc = 0.35 + 0.65 * pop inside the
@@ -565,31 +576,42 @@ pub fn draw_widget(a: &mut App, ctx: &Context, ui: &mut egui::Ui) {
             // instead. The first held frame arms the watch; any real
             // movement marks the release as a drag.
             if let Some(r) = ctx.input(|i| i.viewport().outer_rect) {
-                // First held frame: remember the gesture origin — the
-                // per-frame threshold below misses SLOW drags (every step
-                // under it), and the release compares the TOTAL travel
-                // against this origin instead.
-                if press_edge {
-                    a.drag_start = Some(r.min);
-                    // A gesture that begins while the collapse slide runs
-                    // travels with the ANIMATION, not the user: remember it
-                    // so the release does not persist the mid-slide spot.
-                    a.drag_collapse = a.collapse_at.is_some();
+                // The grab block's snap handoff armed this gesture at the
+                // resting spot; the pre-snap rect would poison the origin
+                // and read the snap as travel. Skip the frame, consume the
+                // one-shot.
+                if a.drag_snap {
+                    a.drag_snap = false;
+                } else {
+                    // First held frame: remember the gesture origin — the
+                    // per-frame threshold below misses SLOW drags (every
+                    // step under it), and the release compares the TOTAL
+                    // travel against this origin instead.
+                    if press_edge {
+                        a.drag_start = Some(r.min);
+                        // A gesture that begins while the collapse slide
+                        // runs travels with the ANIMATION, not the user:
+                        // remember it so the release does not persist the
+                        // mid-slide spot.
+                        a.drag_collapse = a.collapse_at.is_some();
+                    }
+                    // Any real movement marks the release as a drag. A
+                    // gesture that began during the collapse slide is
+                    // exempt: the ANIMATION moves the window ~2 pt/frame
+                    // there, which would otherwise swallow a plain click
+                    // on the disc.
+                    if let Some(prev) = a.drag_prev
+                        && !a.drag_collapse
+                        // 1.5 pt: at 175% DPI one physical px of DWM jitter
+                        // is ~0.57 pt, so a 0.5 threshold flagged plain
+                        // clicks as drags. Real drags move several pt per
+                        // frame.
+                        && (r.min - prev).length() > 1.5
+                    {
+                        a.drag_moved = true;
+                    }
+                    a.drag_prev = Some(r.min);
                 }
-                // Any real movement marks the release as a drag. A gesture
-                // that began during the collapse slide is exempt: the
-                // ANIMATION moves the window ~2 pt/frame there, which would
-                // otherwise swallow a plain click on the disc.
-                if let Some(prev) = a.drag_prev
-                    && !a.drag_collapse
-                    // 1.5 pt: at 175% DPI one physical px of DWM jitter is
-                    // ~0.57 pt, so a 0.5 threshold flagged plain clicks as
-                    // drags. Real drags move several pt per frame.
-                    && (r.min - prev).length() > 1.5
-                {
-                    a.drag_moved = true;
-                }
-                a.drag_prev = Some(r.min);
             }
         }
     } else {
@@ -614,6 +636,7 @@ pub fn draw_widget(a: &mut App, ctx: &Context, ui: &mut egui::Ui) {
         a.drag_prev = None;
         a.drag_start = None;
         a.drag_collapse = false;
+        a.drag_snap = false;
     }
     // The release-click must be judged BEFORE the drag flags reset: egui's
     // dragged() only fires on egui-side pointer motion, which an OS StartDrag
@@ -1182,6 +1205,13 @@ pub fn draw_update_status(a: &mut App, ctx: &Context) {
         // console == overlay_visible && log_visible, like every other
         // restore path in app.rs).
         set_log_visible(ctx, a.settings.overlay_visible && a.settings.log_visible);
+        // The hint follows the same restore contract as the tray paths:
+        // do_update hid it via the menu, and a hint that was never
+        // dismissed comes back (the draw_hint timer still ends it in
+        // real time, so it cannot linger).
+        if !a.hint_done {
+            crate::ui::shared::set_hint_visible(ctx, true);
+        }
     }
     // Stages like unpack/install emit no progress messages; keep the
     // window animating so the bar and label stay responsive. The Failed
