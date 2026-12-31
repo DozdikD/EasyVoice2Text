@@ -1067,11 +1067,12 @@ unsafe extern "system" fn tray_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 }
             }
             WM_LBUTTONDBLCLK => {
-                // Settings gesture only: a toggle here would hide the widget
-                // right after the menu-reveal un-hid it (and vice versa).
+                // Silent: the right click owns the settings menu now, and a
+                // toggle here would fight the single-click toggle. The pair
+                // only cancels the pending single-click toggle and consumes
+                // the second UP, so a double-click fires nothing at all.
                 TRAY_DBL_CONSUME.store(true, std::sync::atomic::Ordering::Relaxed);
                 TRAY_PEND_AT.store(0, std::sync::atomic::Ordering::Relaxed);
-                TRAY_MENU.store(true, std::sync::atomic::Ordering::Relaxed);
             }
             // The right click opens the menu; cancel a pending single-click
             // toggle, or one gesture would fire both actions. The DOWN arm
