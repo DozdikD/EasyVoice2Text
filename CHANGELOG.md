@@ -2,6 +2,16 @@
 
 All notable changes to this project, tagged in git (`vX.Y.Z`).
 
+## [1.5.13] - 2026-12-31
+
+- **Tray gestures split**: the right click opens the settings menu only —
+  a hidden widget stays hidden until «Показать виджет» in the menu (or the
+  left click) brings it back. A hidden root now keeps its UI pass alive
+  through a paint-while-hidden chain while the menu is open.
+- **Menu hide/show works again**: the widget visibility command targets the
+  root viewport explicitly; inside the menu's nested pass it addressed the
+  menu window instead, so «Скрыть виджет» only closed the menu.
+
 ## [1.5.12] - 2026-12-31
 
 - **Tray regression fix**: the right click opens the settings menu again.
