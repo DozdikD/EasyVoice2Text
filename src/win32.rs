@@ -870,7 +870,10 @@ pub fn start_hook_thread(app_ptr: AppPtr, tx: mpsc::Sender<(u32, Modifiers)>, ct
             // latching TRAY_ICON_OK on a failure.
             let tries = TRAY_ICON_TRIES.load(std::sync::atomic::Ordering::Relaxed);
             let tray_h = *TRAY_HWND.lock().unwrap_or_else(|e| e.into_inner());
-            if tray_h == 0 && tick.is_multiple_of(640) {
+            if tray_h == 0
+                && tick.is_multiple_of(640)
+                && !TRAY_EXITING.load(std::sync::atomic::Ordering::Relaxed)
+            {
                 // create_tray() runs once: a failure there (desktop-heap
                 // exhaustion at a heavy login) would cost the tray for the
                 // whole session — the icon retry below is gated on the
@@ -993,10 +996,12 @@ unsafe extern "system" fn tray_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
     // budget (the old one was rejected along with everything else).
     let tb = TASKBAR_CREATED.load(std::sync::atomic::Ordering::Relaxed);
     if tb != 0 && msg == tb {
-        let h = *TRAY_HWND.lock().unwrap_or_else(|e| e.into_inner());
-        if h != 0 {
-            TRAY_ICON_TRIES.store(0, std::sync::atomic::Ordering::Relaxed);
-            unsafe { tray_notify_add(h as HWND) };
+        if !TRAY_EXITING.load(std::sync::atomic::Ordering::Relaxed) {
+            let h = *TRAY_HWND.lock().unwrap_or_else(|e| e.into_inner());
+            if h != 0 {
+                TRAY_ICON_TRIES.store(0, std::sync::atomic::Ordering::Relaxed);
+                unsafe { tray_notify_add(h as HWND) };
+            }
         }
         return 0;
     }
@@ -1400,6 +1405,13 @@ static TASKBAR_CREATED: std::sync::atomic::AtomicU32 = std::sync::atomic::Atomic
 /// retries a full NIM_ADD while it is false — a failed or rejected tray
 /// entry would otherwise stay blank all session.
 static TRAY_ICON_OK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Set by remove_tray() on the exit path: every re-add site (the pump's
+/// create_tray/icon retry and the TaskbarCreated handler) checks it, or a
+/// retry landing in the wind-down window would resurrect the icon after
+/// the delete — a ghost until hover. Note this must NOT be folded into
+/// TRAY_ICON_OK: a working tray has OK=true and an explorer restart during
+/// the session still has to re-add the icon.
+static TRAY_EXITING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// Attempts left in the tray-icon retry above: each failure doubles the
 /// backoff (40 → 80 → 160 → 320 → 640 → 640 pump ticks, clamped at the
 /// 640-tick ceiling ≈ 0.2–3.2 s apart), so a permanent failure (headless
@@ -1423,7 +1435,9 @@ pub fn remove_tray() {
     // loop can still run one more iteration, and a pending retry (first
     // NIM_ADD rejected by explorer, or mic_icon() still failing) would
     // re-add the icon AFTER this delete — a ghost until hover. TRAY_ICON_OK
-    // latches both retry sites off with one store.
+    // latches both retry sites off with one store; TRAY_EXITING covers the
+    // two re-add sites that ignore those flags (see its doc comment).
+    TRAY_EXITING.store(true, std::sync::atomic::Ordering::Relaxed);
     TRAY_ICON_OK.store(true, std::sync::atomic::Ordering::Relaxed);
     TRAY_ICON_TRIES.store(6, std::sync::atomic::Ordering::Relaxed);
     // The shared HICON (MIC_ICON) is NOT destroyed here: the widget window
