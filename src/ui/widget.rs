@@ -1105,7 +1105,9 @@ pub fn draw_update_status(a: &mut App, ctx: &Context) {
         // The recording exception applies again: a dictation that outlived
         // the status window keeps its disc on screen.
         set_widget_visible(ctx, a.settings.overlay_visible || a.mode() == Mode::Recording);
-        set_log_visible(ctx, a.settings.overlay_visible);
+        // The console follows its OWN flag: overlay_visible alone would
+        // re-show a console the user closed before the update.
+        set_log_visible(ctx, a.settings.log_visible);
     }
     // Stages like unpack/install emit no progress messages; keep the
     // window animating so the bar and label stay responsive.

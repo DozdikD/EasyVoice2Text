@@ -130,9 +130,29 @@ fn json_str(body: &str, key: &str) -> Option<String> {
                 while k < bytes.len() {
                     let ch = bytes[k];
                     if e {
-                        // Only \" and \\ occur in tags/urls; anything
-                        // else passes through as-is.
-                        out.push(if ch == b'\\' { b'\\' } else { ch });
+                        // Full JSON escapes: the old pass-through ate the
+                        // backslash and kept the letter, so a `\n` in a
+                        // value became a literal "n". Unknown escapes
+                        // (\" \\ /) yield the character itself.
+                        match ch {
+                            b'n' => out.push(b'\n'),
+                            b't' => out.push(b'\t'),
+                            b'r' => out.push(b'\r'),
+                            b'u' if k + 5 <= bytes.len() => {
+                                let cp = std::str::from_utf8(&bytes[k + 1..k + 5])
+                                    .ok()
+                                    .and_then(|s| u32::from_str_radix(s, 16).ok())
+                                    .and_then(char::from_u32);
+                                if let Some(cp) = cp {
+                                    let mut buf = [0u8; 4];
+                                    out.extend(cp.encode_utf8(&mut buf).bytes());
+                                    k += 4;
+                                } else {
+                                    out.push(b'u');
+                                }
+                            }
+                            other => out.push(other),
+                        }
                         e = false;
                     } else if ch == b'\\' {
                         e = true;
@@ -325,9 +345,10 @@ fn fetch_zip(dir: &std::path::Path) -> Result<usize, String> {
             // The asset can be replaced between the API call and the
             // download: curl then writes a DIFFERENT-sized file and the
             // stale `size` marks a perfectly valid download as broken.
-            // A bigger archive that lists cleanly is accepted on its own
-            // terms (the stale size is wrong, not the bytes).
-            if got > size && tar_lists(&zip) {
+            // Any archive that lists cleanly is accepted on its own terms
+            // (the stale size is wrong, not the bytes) — in BOTH directions:
+            // a smaller replacement would otherwise burn all eight retries.
+            if tar_lists(&zip) {
                 return Ok(got);
             }
             last = format!("download failed ({got}/{size} bytes)");

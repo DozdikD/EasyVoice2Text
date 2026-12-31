@@ -140,6 +140,10 @@ pub fn draw_log(a: &mut App, ctx: &Context) {
     if close {
         a.settings.log_visible = false;
         a.settings.save();
+        // Hide the window THIS frame: the viewport was already marked used
+        // by this pass, so pass-end GC leaves it on screen until the next
+        // repaint (a one-frame-orphan, same class as the menu close).
+        crate::ui::shared::set_log_visible(ctx, false);
         // Drop the style cache: a recreated window may reuse the same HWND
         // value, and the early-return would skip LWA_ALPHA/DWM/NCCALCSIZE.
         a.log_styled = None;

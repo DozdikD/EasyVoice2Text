@@ -1108,10 +1108,15 @@ impl eframe::App for VoiceApp {
                 self.app.menu_at = None;
                 self.app.menu_ready = false;
             }
-            // The console follows the hide/show setting, not the recording
-            // exception: collapsing to the tray hides it, restoring brings
-            // it back only if it was open.
-            ui::shared::set_log_visible(ctx, self.app.settings.overlay_visible);
+            // The console follows the hide/show setting AND its own
+            // log_visible flag, not the recording exception: collapsing to
+            // the tray hides it, restoring brings it back only if it was
+            // open (overlay_visible alone would re-show a user-closed
+            // console).
+            ui::shared::set_log_visible(
+                ctx,
+                self.app.settings.overlay_visible && self.app.settings.log_visible,
+            );
             ui::shared::set_hint_visible(ctx, want);
         }
         // Escape closes the settings menu (the LL hook swallows keys during
@@ -1123,6 +1128,11 @@ impl eframe::App for VoiceApp {
             self.app.menu_open = false;
             self.app.menu_at = None;
             self.app.menu_ready = false;
+            // Hide the window THIS frame (same orphan class as the other
+            // close paths): the viewport was already used by the previous
+            // pass, so pass-end GC leaves it up until the next repaint —
+            // which the idle cadence may delay by ~1 s.
+            ui::menu::set_menu_visible(ctx, false);
         }
 
         // Adapt the egui visuals (menu, popups) to the Windows theme; the

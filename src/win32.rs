@@ -791,6 +791,15 @@ pub fn start_hook_thread(app_ptr: AppPtr, tx: mpsc::Sender<(u32, Modifiers)>, ct
             }
         };
         unsafe { create_tray() };
+        // Explorer broadcasts TaskbarCreated to every window when it
+        // (re)starts: after an explorer crash/restart the notification
+        // area drops all icons, and this message is the only signal that
+        // ours must be re-added.
+        let tb = widestr("TaskbarCreated");
+        TASKBAR_CREATED.store(
+            unsafe { RegisterWindowMessageW(tb.as_ptr()) },
+            std::sync::atomic::Ordering::Relaxed,
+        );
         let mut msg: MSG = unsafe { std::mem::zeroed() };
         // Capture fallback state: per-vk down flags + previous capture mode.
         let mut last = [false; 255];
@@ -842,48 +851,25 @@ pub fn start_hook_thread(app_ptr: AppPtr, tx: mpsc::Sender<(u32, Modifiers)>, ct
             // keeps the retry alive (and drops the orphan icon) instead of
             // latching TRAY_ICON_OK on a failure.
             let tries = TRAY_ICON_TRIES.load(std::sync::atomic::Ordering::Relaxed);
-            if tries < 6
+            let tray_h = *TRAY_HWND.lock().unwrap_or_else(|e| e.into_inner());
+            if tray_h == 0 && tick.is_multiple_of(640) {
+                // create_tray() runs once: a failure there (desktop-heap
+                // exhaustion at a heavy login) would cost the tray for the
+                // whole session — the icon retry below is gated on the
+                // window existing. Re-run it on a slow schedule while the
+                // window is missing.
+                unsafe { create_tray() };
+            } else if tries < 6
                 && !TRAY_ICON_OK.load(std::sync::atomic::Ordering::Relaxed)
                 && tick.is_multiple_of(40u32 << tries.min(4))
+                && tray_h != 0
             {
-                let h = *TRAY_HWND.lock().unwrap_or_else(|e| e.into_inner());
                 // Count the attempt only when there IS a tray window to
-                // icon: create_tray failing (desktop-heap exhaustion) must
-                // not burn the six tries on windows that do not exist —
-                // the backoff schedule restarts once the window appears.
-                if h != 0 {
-                    TRAY_ICON_TRIES.store(tries + 1, std::sync::atomic::Ordering::Relaxed);
-                    let icon = mic_icon();
-                    if icon != 0 {
-                        let u = crate::i18n::ui(&hook_lang());
-                        let mut tip = [0u16; 128];
-                        let t: Vec<u16> =
-                            u.tray_tip.encode_utf16().chain(Some(0)).collect();
-                        for (i, c) in t.iter().take(127).enumerate() {
-                            tip[i] = *c;
-                        }
-                        let mut nid: NOTIFYICONDATAW = unsafe { std::mem::zeroed() };
-                        nid.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
-                        nid.hWnd = h as HWND;
-                        nid.uID = 1;
-                        // Full flags, not a bare NIM_MODIFY: the first NIM_ADD
-                        // may have been REJECTED outright (explorer not ready),
-                        // in which case there is no icon to modify — ADD with
-                        // the same (hwnd, uID) lands it (or refreshes it).
-                        nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
-                        nid.uCallbackMessage = WM_TRAY;
-                        nid.hIcon = icon as _;
-                        nid.szTip = tip;
-                        let ok = unsafe { Shell_NotifyIconW(NIM_ADD, &nid) };
-                        if ok != 0 {
-                            TRAY_ICON_OK.store(true, std::sync::atomic::Ordering::Relaxed);
-                        }
-                        // A rejected swap keeps the retry alive: the icon is
-                        // the SHARED cached handle (MIC_ICON), still referenced
-                        // by the taskbar icon and by the next retry — never
-                        // destroy it here (the process exit reclaims it).
-                    }
-                }
+                // icon: create_tray failing must not burn the six tries on
+                // windows that do not exist — the backoff schedule restarts
+                // once the window appears.
+                TRAY_ICON_TRIES.store(tries + 1, std::sync::atomic::Ordering::Relaxed);
+                unsafe { tray_notify_add(tray_h as HWND) };
             }
             // Capture fallback: LL-hook notifications can stop being
             // delivered (Windows drops the chain); poll key transitions
@@ -972,6 +958,17 @@ fn wake_ui() {
 }
 
 unsafe extern "system" fn tray_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    // Explorer (re)started: re-add the tray icon with a fresh tries
+    // budget (the old one was rejected along with everything else).
+    let tb = TASKBAR_CREATED.load(std::sync::atomic::Ordering::Relaxed);
+    if tb != 0 && msg == tb {
+        let h = *TRAY_HWND.lock().unwrap_or_else(|e| e.into_inner());
+        if h != 0 {
+            TRAY_ICON_TRIES.store(0, std::sync::atomic::Ordering::Relaxed);
+            unsafe { tray_notify_add(h as HWND) };
+        }
+        return 0;
+    }
     if msg == WM_TRAY {
         let now = unsafe { GetTickCount64() };
         // LOWORD only: the tray callback's lParam can carry key-modifier
@@ -1271,6 +1268,18 @@ unsafe fn create_tray() {
         return;
     }
     let u = crate::i18n::ui(&hook_lang());
+    *TRAY_HWND.lock().unwrap_or_else(|e| e.into_inner()) = hwnd as usize;
+    let added = unsafe { tray_notify_add(hwnd) };
+    crate::app::log_line(&crate::i18n::fill(u.tray_added, &[&added]));
+}
+
+/// Full NIM_ADD (icon + tip + callback) for the tray window: latches
+/// TRAY_ICON_OK on success, and the caller keeps retrying while it is
+/// false. Shared by create_tray, the pump-loop icon retry and the
+/// TaskbarCreated handler — an explorer restart drops every tray icon
+/// silently, and this is the one signal that they must come back.
+unsafe fn tray_notify_add(h: HWND) -> bool {
+    let u = crate::i18n::ui(&hook_lang());
     let mut tip = [0u16; 128];
     let t: Vec<u16> = u.tray_tip.encode_utf16().chain(Some(0)).collect();
     for (i, c) in t.iter().take(127).enumerate() {
@@ -1278,24 +1287,23 @@ unsafe fn create_tray() {
     }
     let mut nid: NOTIFYICONDATAW = unsafe { std::mem::zeroed() };
     nid.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
-    nid.hWnd = hwnd;
+    nid.hWnd = h;
     nid.uID = 1;
+    // Full flags, not a bare NIM_MODIFY: the first NIM_ADD
+    // may have been REJECTED outright (explorer not ready),
+    // in which case there is no icon to modify — ADD with
+    // the same (hwnd, uID) lands it (or refreshes it).
     nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
     nid.uCallbackMessage = WM_TRAY;
     let icon = mic_icon();
     nid.hIcon = icon as _;
     nid.szTip = tip;
-    *TRAY_HWND.lock().unwrap_or_else(|e| e.into_inner()) = hwnd as usize;
     let added = unsafe { Shell_NotifyIconW(NIM_ADD, &nid) } != 0;
-    // Latch only when the icon actually landed: a REJECTED NIM_ADD (explorer
-    // not ready yet) leaves the pump loop retrying a FULL NIM_ADD — a bare
-    // NIM_MODIFY would find no icon to modify and waste all six tries. A
-    // failed icon (transient DIB/DC error) gets the same retry.
-    TRAY_ICON_OK.store(
-        icon != 0 && added,
-        std::sync::atomic::Ordering::Relaxed,
-    );
-    crate::app::log_line(&crate::i18n::fill(u.tray_added, &[&added]));
+    // The icon is the SHARED cached handle (MIC_ICON), still referenced
+    // by the taskbar icon and by the next retry — never destroy it here
+    // (the process exit reclaims it).
+    TRAY_ICON_OK.store(icon != 0 && added, std::sync::atomic::Ordering::Relaxed);
+    added
 }
 
 /// Re-apply the tray tooltip after an interface-language switch: the tip
@@ -1325,6 +1333,10 @@ pub fn refresh_tray_tip() {
 
 /// Tray message window (set by create_tray on the hook thread).
 static TRAY_HWND: Mutex<usize> = Mutex::new(0);
+/// `TaskbarCreated` message id (0 until registered in start_hook_thread):
+/// explorer's restart signal — the notification area drops every icon when
+/// explorer restarts, and only this message says they must come back.
+static TASKBAR_CREATED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 /// True once the tray icon exists: create_tray records whether the first
 /// `mic_icon()` succeeded AND the NIM_ADD was accepted, and the pump loop
 /// retries a full NIM_ADD while it is false — a failed or rejected tray
