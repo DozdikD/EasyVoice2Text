@@ -698,7 +698,15 @@ pub fn draw_widget(a: &mut App, ctx: &Context, ui: &mut egui::Ui) {
     // hint", and the hint should survive until a real click or the 5 s
     // timeout. The secondary gate mirrors the menu toggle above: a right
     // DRAG is not a gesture at the hint either.
-    if !a.hint_done && ((clicked && !a.drag_moved && !absorbed) || (secondary && !a.drag_moved)) {
+    // The hint_at gate: a click BEFORE the hint ever became eligible
+    // (the welcome window suppresses it for the first 7.3 s) must not
+    // burn it — there was nothing on screen to acknowledge, and the 5 s
+    // budget has not started. Without this a typical first click on the
+    // disc lost the hint for the whole session.
+    if a.hint_at.is_some()
+        && !a.hint_done
+        && ((clicked && !a.drag_moved && !absorbed) || (secondary && !a.drag_moved))
+    {
         a.hint_done = true;
         crate::ui::shared::set_hint_visible(ctx, false);
     }
