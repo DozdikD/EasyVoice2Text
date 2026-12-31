@@ -158,7 +158,8 @@ pub fn draw_widget(a: &mut App, ctx: &Context, ui: &mut egui::Ui) {
     let center = response.rect.center();
     let radius = (available.x.min(available.y) / 2.0) - 3.0;
     let p = palette(a.theme_light);
-    // Spawn animation: ~550 ms after (re)show. Fade uses smoothstep (no
+    // Spawn animation: ~700 ms after (re)show (0.12 s fade-in lead +
+    // the 0.6 s ease-out-back slide). Fade uses smoothstep (no
     // velocity kick at either end); scale uses ease-out-back with a gentle
     // overshoot, starting clearly small, so the widget visibly unfolds.
     // A primary grab during the animation wins: stop moving the window —
@@ -286,8 +287,10 @@ pub fn draw_widget(a: &mut App, ctx: &Context, ui: &mut egui::Ui) {
                     // the next spawn back to the pre-drag point. With no
                     // drag the two agree (collapse_base was captured FROM
                     // rest_pos). A drag STILL running at completion leaves
-                    // spawn_base unset: its release persists the spot and
-                    // the spawn capture path picks it up fresh.
+                    // spawn_base unset: its release persists the spot —
+                    // possibly deferred until a re-show frame, since this
+                    // frame hides the root — and the spawn capture path
+                    // reads the persisted settings either way.
                     let base = if a.drag_prev.is_some() {
                         None
                     } else {
@@ -589,6 +592,13 @@ pub fn draw_widget(a: &mut App, ctx: &Context, ui: &mut egui::Ui) {
                 // too.
                 a.menu_at = None;
                 a.menu_ready = false;
+                // Hide the menu window THIS frame (the project standard
+                // for every close path): draw_menu is gated by menu_open
+                // and runs no further, so leaving it up would orphan the
+                // window until the next-frame GC. Drop the style cache
+                // with it — a recreated window may reuse the same HWND.
+                crate::ui::menu::set_menu_visible(ctx, false);
+                a.menu_styled = None;
                 // This press dismisses the menu; the matching release-click
                 // must not also toggle a recording (menu_absorb below).
                 a.menu_absorb = true;
@@ -701,6 +711,10 @@ pub fn draw_widget(a: &mut App, ctx: &Context, ui: &mut egui::Ui) {
             // back to the 1 s idle poll.
             a.menu_at = None;
             a.menu_ready = false;
+            // Same same-frame close as every other path: draw_menu is
+            // gated by menu_open and runs no further this pass.
+            crate::ui::menu::set_menu_visible(ctx, false);
+            a.menu_styled = None;
         }
         // Idle widget renders no frames; without a repaint the menu
         // viewport would never appear.

@@ -12,7 +12,8 @@ fn modern_visuals(light: bool) -> egui::Visuals {
     } else {
         egui::Visuals::dark()
     };
-    // Fluent radius tokens: flyouts/windows 12 px, controls 4 px.
+    // Fluent radius tokens: flyouts/windows 12 px. Widget buttons do NOT
+    // use a token radius — the loop below gives them a 10 px pill shape.
     v.window_corner_radius = egui::CornerRadius::same(12);
     v.menu_corner_radius = egui::CornerRadius::same(12);
     v.window_fill = if light {

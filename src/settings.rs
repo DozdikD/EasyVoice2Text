@@ -208,6 +208,21 @@ impl Settings {
             return s;
         };
         Self::migrate_legacy(&p);
+        // Crash sweep: an interrupted save (power loss between the temp
+        // write and the rename) leaves a settings.<pid>.tmp orphan, and
+        // the pid changes every run — nothing else would ever collect
+        // them. Load runs once per launch (the first-instance mutex),
+        // before the exit handoff can have a second writer.
+        if let Some(dir) = p.parent()
+            && let Ok(rd) = std::fs::read_dir(dir)
+        {
+            for e in rd.flatten() {
+                let n = e.file_name().to_string_lossy().into_owned();
+                if n.starts_with("settings.") && n.ends_with(".tmp") {
+                    let _ = std::fs::remove_file(e.path());
+                }
+            }
+        }
         // read_ini strips the BOM so it cannot glue onto the first key
         // and silently kill the hotkey line.
         let Some(txt) = Self::read_ini(&p) else {

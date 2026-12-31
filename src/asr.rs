@@ -65,7 +65,9 @@ fn packs() -> Vec<PathBuf> {
     // read_dir() touches the disk — holding the lock across both would
     // stall refresh_packs() (called on every menu open) behind the I/O.
     // A concurrent second scan just redoes the work; the cache write is
-    // last-wins and both results are identical.
+    // last-wins. A scan straddling a refresh_packs reset can briefly
+    // cache the PRE-reset list — the next menu open's refresh_packs
+    // clears it again, so the staleness self-heals.
     let dir = models_dir();
     let mut v: Vec<PathBuf> = std::fs::read_dir(&dir)
         .map(|rd| {

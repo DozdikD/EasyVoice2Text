@@ -51,7 +51,9 @@ pub struct Sfx {
     /// While true every chime retries the build (cheap: only on chimes).
     dead: Arc<AtomicBool>,
     host: cpal::Host,
-    /// The live drain stream; None while dead. cpal streams are Send.
+    /// The live drain stream; a dead one stays in place until the next
+    /// rebuild replaces it (the error callback only sets `dead`).
+    /// cpal streams are Send.
     stream: Mutex<Option<cpal::Stream>>,
     /// (sample rate, channels) of the last successful build — blips are
     /// synthesized against it; the fallback pair until a device appears.
@@ -166,6 +168,14 @@ impl Sfx {
     /// the order, but the queue cap could then trim across a half-written
     /// chime).
     pub fn start(&self) {
+        // Rebuild BEFORE synthesizing: a device swap between the death and
+        // this chime would otherwise bake the pluck at the STALE sample
+        // rate and play it on a device with a different one (one chime
+        // with a wrong pitch/duration). rebuild() clears the queue, so
+        // the fresh blip pushed below survives.
+        if self.dead.load(Ordering::Relaxed) {
+            self.rebuild();
+        }
         let (sr, _) = *self.cfg.lock().unwrap_or_else(|e| e.into_inner());
         let mut buf = pluck(sr, 1046.5, 0.10, 0.20);
         buf.extend(std::iter::repeat_n(0.0, (sr / 40) as usize));
@@ -175,6 +185,10 @@ impl Sfx {
 
     /// Falling two-note chime (E6 → C6): recording stopped.
     pub fn stop(&self) {
+        // Same pre-rebuild as start(): synthesize against the LIVE config.
+        if self.dead.load(Ordering::Relaxed) {
+            self.rebuild();
+        }
         let (sr, _) = *self.cfg.lock().unwrap_or_else(|e| e.into_inner());
         let mut buf = pluck(sr, 1318.5, 0.10, 0.20);
         buf.extend(std::iter::repeat_n(0.0, (sr / 40) as usize));

@@ -2,6 +2,34 @@
 
 All notable changes to this project, tagged in git (`vX.Y.Z`).
 
+## [1.5.17] - 2026-12-31
+
+- **9 fixes**:
+  - menu: «Show mic» from a hidden root restores the gesture hint too —
+    the hide branch hid it and no other path re-commanded its visibility,
+    so the hint stayed gone for good with its timer still "alive".
+  - console: a Ctrl+Shift+D landing while the root hides under an open
+    menu no longer orphans the log window beside the invisible disc; the
+    console follows the root like every other companion window.
+  - widget: press-dismiss and the right-click toggle now hide the menu
+    window in the SAME frame (the project standard for every close path)
+    and drop its style cache.
+  - updates: a replaced (smaller) asset no longer breaks the resumed
+    download — a partial bigger than the new total is dropped and
+    re-fetched from zero instead of burning all eight attempts on a 416.
+  - sounds: a chime synthesizes against the LIVE device config (rebuild
+    runs before the pluck), so a device swap between the death and the
+    chime no longer plays one blip at a wrong pitch.
+  - sounds/settings: `Option<Sfx>` flattened (the constructor never
+    fails); `settings.<pid>.tmp` orphans from a crashed save are swept
+    at the next launch.
+  - log routing: the dead direct-push tail removed (the channel is
+    always installed before the APP pointer).
+  - comments: eight stale/imprecise doc comments corrected (icon retry
+    backoff, shared error-log budget, stream drop/play order, pack cache
+    staleness, spawn timing, sweep rationale, radius tokens, drag-persist
+    timing).
+
 ## [1.5.16] - 2026-12-31
 
 - **19 fixes**:

@@ -248,11 +248,10 @@ pub fn open_mic() {
         }
         if let Some((stream, rate)) = opened {
             let t2 = std::time::Instant::now();
-            // Drop the old stream BEFORE starting the new one: both
-            // callbacks feed the same channel, and playing them for a
-            // moment side by side doubled (merged) the audio tail
-            // around a device switch. On a failed play the old stream
-            // goes back.
+            // Step the old stream aside while the new one starts: it keeps
+            // playing until the new play() SUCCEEDS (a failed play puts it
+            // back), so the brief overlap is the price of the retry and
+            // the channel never loses its producer mid-switch.
             let prev = a.stream.take();
             match stream.play() {
                 Ok(()) => {

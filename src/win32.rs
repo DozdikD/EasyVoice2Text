@@ -1102,10 +1102,12 @@ unsafe extern "system" fn tray_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
 /// tray retry, the taskbar icon and the widget window — never destroyed
 /// while any of them still references it; the OS reclaims it at exit.
 static MIC_ICON: Mutex<Option<usize>> = Mutex::new(None);
-/// Cap for the icon-creation error log: the tray retry loop calls
-/// make_mic_icon every ~200 ms while the icon is missing, and a
-/// permanently failing creation would otherwise fill the whole console
-/// history with one repeated line.
+/// Cap for the icon-creation error log: BOTH the tray retry loop (on an
+/// exponential 0.2–3.2 s backoff) and the widget's taskbar-icon path call
+/// make_mic_icon while the icon is missing, and a permanently failing
+/// creation would otherwise fill the whole console history with one
+/// repeated line. The cap is SHARED between the two sources, so three
+/// useful lines survive for either of them.
 static ICON_ERR_LOGS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 /// The cached mic icon, created on first use (hook or UI thread). A failed
@@ -1473,8 +1475,9 @@ static TRAY_EXITING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBo
 /// Attempts left in the tray-icon retry above: each failure doubles the
 /// backoff (40 → 80 → 160 → 320 → 640 → 640 pump ticks, clamped at the
 /// 640-tick ceiling ≈ 0.2–3.2 s apart), so a permanent failure (headless
-/// session, exhausted desktop heap) stops retrying instead of spamming
-/// the icon-error log forever.
+/// session, exhausted desktop heap) drops to a slow 640-tick heartbeat
+/// instead of fast-retrying — and the shared icon-error log cap mutes
+/// the spam either way.
 static TRAY_ICON_TRIES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 /// Remove the tray icon on app exit so no ghost icon lingers in the

@@ -306,7 +306,7 @@ pub struct App {
     pub host: cpal::Host,
     pub stream: Option<cpal::Stream>,
     /// Recording start/stop blips (None when no output device exists).
-    pub sfx: Option<crate::sfx::Sfx>,
+    pub sfx: crate::sfx::Sfx,
     pub audio_tx: mpsc::Sender<Vec<f32>>,
     pub audio_rx: mpsc::Receiver<Vec<f32>>,
     /// Hotkey events forwarded from the watcher thread, each paired with
@@ -448,7 +448,7 @@ impl App {
         PTT.store(settings.ptt, Ordering::Relaxed);
         // The sound engine holds its own default_host() handle; the
         // struct's host moves into the App for the input stream.
-        let sfx = Some(crate::sfx::Sfx::new());
+        let sfx = crate::sfx::Sfx::new();
         App {
             mode: AtomicU8::new(Mode::Idle.as_u8()),
             capture_preview: String::new(),
@@ -598,21 +598,19 @@ pub fn log_line(s: &str) {
         return;
     }
     drop(tx);
-    // Before App::new installs the pointer (startup model loads log here),
-    // the thread-local is still null and nobody owns the history yet:
-    // buffer the line for replay into log_hist (see PRE_LOG) instead of
-    // dropping it — a broken model pack must stay visible in the console.
-    let ptr = APP.with(|c| c.get());
-    if ptr.is_null() {
-        let mut buf = PRE_LOG.lock().unwrap_or_else(|e| e.into_inner());
-        buf.push(s);
-        if buf.len() > LOG_MAX_LINES {
-            let cut = buf.len() - LOG_MAX_LINES;
-            buf.drain(..cut);
-        }
-        return;
+    // tx is None only before App::new installs it (the startup model
+    // load logs here): nobody owns the history yet — buffer the line
+    // for replay into log_hist (see PRE_LOG) instead of dropping it,
+    // so a broken model pack stays visible in the console. From App::new
+    // on the channel above takes every line, and the APP pointer is
+    // stored only AFTER the constructor returns — there is no window
+    // where a direct push_hist into the thread-local could run.
+    let mut buf = PRE_LOG.lock().unwrap_or_else(|e| e.into_inner());
+    buf.push(s);
+    if buf.len() > LOG_MAX_LINES {
+        let cut = buf.len() - LOG_MAX_LINES;
+        buf.drain(..cut);
     }
-    push_hist(&mut unsafe { &mut *ptr }.log_hist, s.to_string());
 }
 
 fn push_hist(hist: &mut Vec<String>, s: String) {
@@ -815,8 +813,8 @@ pub fn start_recording() {
     }
     a.set_mode(Mode::Recording);
     a.pulse = 0;
-    if a.settings.sounds && let Some(s) = a.sfx.as_ref() {
-        s.start();
+    if a.settings.sounds {
+        a.sfx.start();
     }
     log_line(u.recording);
 }
@@ -879,8 +877,8 @@ pub fn finish_recording() {
     a.voice_gap = 0;
     a.voice_cooldown = Some(Instant::now());
     let u = crate::i18n::ui(&a.settings.lang);
-    if a.settings.sounds && let Some(s) = a.sfx.as_ref() {
-        s.stop();
+    if a.settings.sounds {
+        a.sfx.stop();
     }
     // Defensive: every caller guards on mode == Recording (which always has
     // a session), so a missing session means a double finish — just settle.

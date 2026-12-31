@@ -358,10 +358,11 @@ fn fetch_zip(dir: &std::path::Path, fallback: &str) -> Result<(usize, String), S
     // releases/latest endpoint can serve a cached body with zero assets for
     // a few seconds.
     for _attempt in 0..8 {
-        // Re-create the directory every attempt: another process's apply()
-        // sweep can delete it wholesale while it is still empty (two
-        // profiles updating at once), and without this every retry would
-        // then fail on a missing path.
+        // Re-create the directory every attempt: the per-pid sweep only
+        // reaps DEAD pids' folders, so a live pid's dir normally survives
+        // — this is cheap insurance against anything else (a cleanup
+        // between attempts, a half-deleted crash leftover) that could
+        // leave the path missing and fail every retry.
         let _ = std::fs::create_dir_all(dir);
         // A network hiccup on the API call itself must not end the whole
         // fetch: retry like the other failure modes below.
@@ -378,8 +379,21 @@ fn fetch_zip(dir: &std::path::Path, fallback: &str) -> Result<(usize, String), S
         // Download with progress: curl runs as a child while we poll the
         // file size against the asset total and report the stage to the UI.
         // Seed the bar with any bytes a resumed (-C -) attempt already has.
-        let done0 = std::fs::metadata(&zip).map(|m| m.len()).unwrap_or(0) as usize;
-        send_stage(Stage::Download(done0, size));
+        let mut done0 = std::fs::metadata(&zip).map(|m| m.len()).unwrap_or(0) as usize;
+        // A replaced (SMALLER) asset makes the resumed partial bigger than
+        // the new total: curl -C - would ask for a range past the end
+        // (416), and every retry would burn on the same stale file — the
+        // fetch would end in Err with a valid old zip sitting on disk.
+        // Drop it and restart from zero; the clamped seed keeps the bar
+        // honest until the first poll tick.
+        if size > 0 && done0 > size {
+            let _ = std::fs::remove_file(&zip);
+            done0 = 0;
+        }
+        send_stage(Stage::Download(
+            if size > 0 { done0.min(size) } else { done0 },
+            size,
+        ));
         // A spawn hiccup retries like the other failure modes below
         // instead of ending the whole fetch with a hard error. `-C -`
         // resumes a partial file from an earlier attempt: the per-attempt

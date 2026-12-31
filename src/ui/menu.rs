@@ -900,6 +900,15 @@ fn menu_body(a: &mut App, ui: &mut egui::Ui, ctx: &Context, close: &mut bool) {
             // other show-restore paths in app.rs clear these too.
             a.collapse_at = None;
             a.collapse_base = None;
+            // The hint's restore contract applies to THIS path too: the
+            // hide branch above hid it, and draw_hint never re-commands
+            // visibility itself (immediate viewports persist; the builder
+            // only patches its delta). Without this the hint would stay
+            // hidden for good with hint_done still false — the timer
+            // frozen while the root hides keeps it "alive" but invisible.
+            if !a.hint_done {
+                set_hint_visible(ctx, true);
+            }
         }
     }
     if menu_button(ui, u.quit) {

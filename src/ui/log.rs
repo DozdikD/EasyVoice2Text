@@ -5,7 +5,7 @@
 
 use egui::{Color32, Context, Pos2, Vec2, ViewportBuilder};
 
-use crate::app::App;
+use crate::app::{App, Mode};
 use crate::ui::shared::{
     close_requested, glass_header, glass_tint, screen_rect_pt, to_birth_pt, to_birth_sz,
     widget_rect,
@@ -18,6 +18,18 @@ pub fn log_vp() -> egui::ViewportId {
 }
 
 pub fn draw_log(a: &mut App, ctx: &Context) {
+    // The console follows the root (the restore invariant everywhere
+    // else: console == root visible && log_visible). Without this gate a
+    // Ctrl+Shift+D landing while the root hides under an open menu —
+    // the paint-while-hidden chain keeps this pass alive — would create
+    // the log window beside the invisible disc: an orphan until the
+    // next restore. The flag stays set; the restore paths re-show it.
+    if !(a.settings.overlay_visible || a.mode() == Mode::Recording) {
+        if glass_window_exists(LOG_TITLE) {
+            crate::ui::shared::set_log_visible(ctx, false);
+        }
+        return;
+    }
     let u = crate::i18n::ui(&a.settings.lang);
     // Anchored on the LEFT of the widget window on the creation frame only,
     // so dragging the header afterwards sticks.
