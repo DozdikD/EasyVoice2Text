@@ -1,18 +1,27 @@
 //! Recording sounds (cpal output): synthesized start/stop blips, no assets.
-//! One output stream stays open for the app lifetime and drains a shared
-//! queue; silence fills the gaps, so playback never blocks the UI thread.
+//! A drain stream pulls from a shared queue; silence fills the gaps, so
+//! playback never blocks the UI thread. The stream is REBUILDABLE: when the
+//! output device dies (headset unplugged, driver glitch) the error callback
+//! marks it dead and the next chime rebuilds it on a fresh default device —
+//! the app never goes mute for good.
 
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 
 /// Queue length cap in seconds of audio: a vanished or stalled output
-/// device stops draining, and the queue must not grow without bound —
-/// the oldest samples are dropped instead. The cap is TIME-based, not a
-/// fixed sample count: at 96 kHz (or with two chimes back to back) a
-/// 48 000-sample cap would slice the tail off a just-started chime.
+/// device stops draining, and the queue must not grow without bound — the
+/// oldest samples are dropped instead. The cap is TIME-based, not a fixed
+/// sample count: at 96 kHz (or with two chimes back to back) a 48 000-sample
+/// cap would slice the tail off a just-started chime.
 const MAX_QUEUE_SECS: f32 = 1.0;
+
+/// Fallback config while no device exists yet (a VM without audio): a real
+/// device found later replaces it on the first rebuild.
+const FALLBACK_SR: u32 = 48_000;
+const FALLBACK_CH: u16 = 1;
 
 /// Marimba-like pluck: fundamental plus weak harmonics under an exponential
 /// decay, with a short attack so the note start does not click.
@@ -38,23 +47,43 @@ fn pluck(sr: u32, freq: f32, dur: f32, gain: f32) -> Vec<f32> {
 
 pub struct Sfx {
     queue: Arc<Mutex<VecDeque<f32>>>,
-    sr: u32,
-    ch: u16,
-    _stream: cpal::Stream,
+    /// Set by the stream's error callback, cleared by a successful rebuild.
+    /// While true every chime retries the build (cheap: only on chimes).
+    dead: Arc<AtomicBool>,
+    host: cpal::Host,
+    /// The live drain stream; None while dead. cpal streams are Send.
+    stream: Mutex<Option<cpal::Stream>>,
+    /// (sample rate, channels) of the last successful build — blips are
+    /// synthesized against it; the fallback pair until a device appears.
+    cfg: Mutex<(u32, u16)>,
 }
 
 impl Sfx {
-    /// Open the default output device and start the drain stream. None when
-    /// no device exists: the app then runs silent instead of failing.
-    pub fn new(host: &cpal::Host) -> Option<Sfx> {
-        let device = host.default_output_device()?;
-        // The drain callback is typed &mut [f32]: build_output_stream
-        // fails on a device whose default config is S16/etc., which
-        // would silence the blips entirely (None = the app runs mute).
-        // Prefer an F32 config from the supported list (the WASAPI mix
-        // always offers one); the device default stays as the fallback.
-        // The range carries no sample rate, so reuse the default one
-        // when it fits the F32 range, else the range's own minimum.
+    /// Build the sound engine. Never fails: with no device the app runs
+    /// silent and every chime retries `default_output_device()`. Holds its
+    /// own `default_host()` handle (a cheap Arc wrapper — same host the
+    /// app uses for input).
+    pub fn new() -> Sfx {
+        let sfx = Sfx {
+            queue: Arc::new(Mutex::new(VecDeque::new())),
+            dead: Arc::new(AtomicBool::new(true)),
+            host: cpal::default_host(),
+            stream: Mutex::new(None),
+            cfg: Mutex::new((FALLBACK_SR, FALLBACK_CH)),
+        };
+        // First build right away so a healthy device starts drained.
+        sfx.rebuild();
+        sfx
+    }
+
+    /// (Re)open the default output device and start a fresh drain stream.
+    /// Clears `dead` on success. Candidate order: an F32 config (the WASAPI
+    /// mix always offers one; the drain callback is typed &mut [f32] and a
+    /// default-S16 device would silence the blips), then the device default.
+    fn rebuild(&self) {
+        let Some(device) = self.host.default_output_device() else {
+            return;
+        };
         let def = device.default_output_config().ok();
         let f32cfg = device
             .supported_output_configs()
@@ -72,9 +101,6 @@ impl Sfx {
                     })
             })
             .map(|c| c.config());
-        // Try each candidate in order: a driver that lists an F32 range
-        // but rejects it at build time (DeviceBusy-era init glitch) would
-        // otherwise mute the app for its whole life on the first failure.
         let mut candidates: Vec<cpal::StreamConfig> = Vec::new();
         if let Some(c) = f32cfg {
             candidates.push(c);
@@ -84,10 +110,13 @@ impl Sfx {
         {
             candidates.push(c);
         }
-        let queue: Arc<Mutex<VecDeque<f32>>> = Arc::new(Mutex::new(VecDeque::new()));
+        let q = self.queue.clone();
         let mut built: Option<(cpal::Stream, cpal::StreamConfig)> = None;
         for cfg in candidates {
-            let q = queue.clone();
+            let q = q.clone();
+            // The error callback owns its clone (cpal callbacks are
+            // 'static); the struct keeps the original.
+            let dead_cb = self.dead.clone();
             let stream = device.build_output_stream(
                 cfg,
                 move |data: &mut [f32], _| {
@@ -98,7 +127,13 @@ impl Sfx {
                         *s = q.pop_front().unwrap_or(0.0);
                     }
                 },
-                Box::new(|err| eprintln!("sfx stream error: {err}")),
+                Box::new(move |err| {
+                    // eprintln goes nowhere under the windows subsystem,
+                    // but the dead flag is what matters: it re-arms the
+                    // lazy rebuild on the next chime.
+                    eprintln!("sfx stream error: {err}");
+                    dead_cb.store(true, Ordering::Relaxed);
+                }),
                 None,
             );
             match stream {
@@ -112,13 +147,17 @@ impl Sfx {
                 Err(e) => eprintln!("sfx build failed: {e}"),
             }
         }
-        let (stream, cfg) = built?;
-        Some(Sfx {
-            queue,
-            sr: cfg.sample_rate,
-            ch: cfg.channels,
-            _stream: stream,
-        })
+        let Some((stream, cfg)) = built else {
+            return;
+        };
+        *self.cfg.lock().unwrap_or_else(|e| e.into_inner()) = (cfg.sample_rate, cfg.channels);
+        *self.stream.lock().unwrap_or_else(|e| e.into_inner()) = Some(stream);
+        // Stale samples from the dead era must not ring late: drop them.
+        self.queue
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+        self.dead.store(false, Ordering::Relaxed);
     }
 
     /// Rising two-note chime (C6 → E6): recording started. The whole chime
@@ -127,32 +166,42 @@ impl Sfx {
     /// the order, but the queue cap could then trim across a half-written
     /// chime).
     pub fn start(&self) {
-        let mut buf = pluck(self.sr, 1046.5, 0.10, 0.20);
-        buf.extend(std::iter::repeat_n(0.0, (self.sr / 40) as usize));
-        buf.extend(pluck(self.sr, 1318.5, 0.16, 0.24));
+        let (sr, _) = *self.cfg.lock().unwrap_or_else(|e| e.into_inner());
+        let mut buf = pluck(sr, 1046.5, 0.10, 0.20);
+        buf.extend(std::iter::repeat_n(0.0, (sr / 40) as usize));
+        buf.extend(pluck(sr, 1318.5, 0.16, 0.24));
         self.push(&buf);
     }
 
     /// Falling two-note chime (E6 → C6): recording stopped.
     pub fn stop(&self) {
-        let mut buf = pluck(self.sr, 1318.5, 0.10, 0.20);
-        buf.extend(std::iter::repeat_n(0.0, (self.sr / 40) as usize));
-        buf.extend(pluck(self.sr, 1046.5, 0.18, 0.24));
+        let (sr, _) = *self.cfg.lock().unwrap_or_else(|e| e.into_inner());
+        let mut buf = pluck(sr, 1318.5, 0.10, 0.20);
+        buf.extend(std::iter::repeat_n(0.0, (sr / 40) as usize));
+        buf.extend(pluck(sr, 1046.5, 0.18, 0.24));
         self.push(&buf);
     }
 
     /// Queue a mono tone, expanded to the device channel count.
     fn push(&self, mono: &[f32]) {
+        // Lazy rebuild: the device died or never existed — a chime is the
+        // natural retry point. On success the queue was cleared, so the
+        // new blip rings clean.
+        if self.dead.load(Ordering::Relaxed) {
+            self.rebuild();
+        }
+        let (sr, ch) = *self.cfg.lock().unwrap_or_else(|e| e.into_inner());
+        let ch = ch.max(1);
         // Poison-tolerant like the drain callback: the queue holds plain
         // audio data, so a panicked producer must not silence every later
         // blip with an unwrap panic of its own.
         let mut q = self.queue.lock().unwrap_or_else(|e| e.into_inner());
         for &s in mono {
-            for _ in 0..self.ch {
+            for _ in 0..ch {
                 q.push_back(s);
             }
         }
-        let cap = (self.sr as f32 * self.ch as f32 * MAX_QUEUE_SECS) as usize;
+        let cap = (sr as f32 * ch as f32 * MAX_QUEUE_SECS) as usize;
         while q.len() > cap {
             q.pop_front();
         }

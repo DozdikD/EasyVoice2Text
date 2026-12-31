@@ -830,16 +830,16 @@ pub fn start_hook_thread(app_ptr: AppPtr, tx: mpsc::Sender<(u32, Modifiers)>, ct
                 ));
             }
         };
-        unsafe { create_tray() };
-        // Explorer broadcasts TaskbarCreated to every window when it
-        // (re)starts: after an explorer crash/restart the notification
-        // area drops all icons, and this message is the only signal that
-        // ours must be re-added.
+        // Register BEFORE create_tray: an explorer restart landing in
+        // between would broadcast TaskbarCreated while the id is still 0,
+        // tray_proc would ignore it, and the icon (window alive, ICON_OK
+        // latched) would never come back — no retry branch covers it.
         let tb = widestr("TaskbarCreated");
         TASKBAR_CREATED.store(
             unsafe { RegisterWindowMessageW(tb.as_ptr()) },
             std::sync::atomic::Ordering::Relaxed,
         );
+        unsafe { create_tray() };
         let mut msg: MSG = unsafe { std::mem::zeroed() };
         // Capture fallback state: per-vk down flags + previous capture mode.
         let mut last = [false; 255];
@@ -915,20 +915,18 @@ pub fn start_hook_thread(app_ptr: AppPtr, tx: mpsc::Sender<(u32, Modifiers)>, ct
                 // window existing. Re-run it on a slow schedule while the
                 // window is missing.
                 unsafe { create_tray() };
-            } else if tries < 6
-                && !TRAY_ICON_OK.load(std::sync::atomic::Ordering::Relaxed)
+            } else if !TRAY_ICON_OK.load(std::sync::atomic::Ordering::Relaxed)
+                && (tries < 6 || tick.is_multiple_of(640))
                 && tick.is_multiple_of(40u32 << tries.min(4))
                 && tray_h != 0
             {
-                // Count the attempt only when there IS a tray window to
-                // icon AND the mic icon actually exists: a transient
-                // DIB/DC failure inside tray_notify_add must not burn the
-                // six tries — create_tray failing (no window) and an icon
-                // that has not been created yet both restart the backoff
-                // schedule once the condition clears.
-                if mic_icon() != 0 {
-                    TRAY_ICON_TRIES.store(tries + 1, std::sync::atomic::Ordering::Relaxed);
-                }
+                // Burn the budget on EVERY attempt, not only when the mic
+                // icon exists: a permanently failing icon creation (desktop
+                // heap exhaustion) would otherwise keep tries at 0 and spin
+                // NIM_ADD every 40 ticks forever. Past the six fast tries
+                // the schedule falls back to a slow 640-tick retry that
+                // still hot-swaps the icon once creation recovers.
+                TRAY_ICON_TRIES.store((tries + 1).min(6), std::sync::atomic::Ordering::Relaxed);
                 unsafe { tray_notify_add(tray_h as HWND) };
             }
             // Capture fallback: LL-hook notifications can stop being
@@ -1422,6 +1420,9 @@ unsafe fn tray_notify_add(h: HWND) -> bool {
     if added && TRAY_EXITING.load(std::sync::atomic::Ordering::Relaxed) {
         nid.uFlags = NIF_MESSAGE;
         unsafe { Shell_NotifyIconW(NIM_DELETE, &nid) };
+        // The undo means the icon is NOT in the tray — report that, or
+        // create_tray logs "tray_added: true" for a deleted ghost.
+        return false;
     }
     added
 }

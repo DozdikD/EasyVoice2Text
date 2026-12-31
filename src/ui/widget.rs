@@ -275,12 +275,25 @@ pub fn draw_widget(a: &mut App, ctx: &Context, ui: &mut egui::Ui) {
                     )));
                 }
                 if k >= 1.0 {
-                    // Hand the resting spot (collapse_base was captured at
-                    // collapse start, before the slide) to the next spawn:
-                    // the window hides 30 pt lower, and the spawn then eases
-                    // up from exactly that hidden spot to the true resting
-                    // one — no end-of-animation jump, no per-cycle drift.
-                    if let Some(base) = a.collapse_base {
+                    // Hand the resting spot to the next spawn: the window
+                    // hides 30 pt lower, and the spawn then eases up from
+                    // exactly that hidden spot to the true resting one — no
+                    // end-of-animation jump, no per-cycle drift. Prefer the
+                    // PERSISTED spot over collapse_base: a drag that started
+                    // before the collapse armed (drag_collapse=false) moves
+                    // the window past the captured base and persists a new
+                    // spot on release — handing the stale base would snap
+                    // the next spawn back to the pre-drag point. With no
+                    // drag the two agree (collapse_base was captured FROM
+                    // rest_pos). A drag STILL running at completion leaves
+                    // spawn_base unset: its release persists the spot and
+                    // the spawn capture path picks it up fresh.
+                    let base = if a.drag_prev.is_some() {
+                        None
+                    } else {
+                        rest_pos(a, ctx).or(a.collapse_base)
+                    };
+                    if let Some(base) = base {
                         a.spawn_base = Some(base);
                     }
                     a.collapse_at = None;
@@ -1246,6 +1259,10 @@ pub fn draw_update_status(a: &mut App, ctx: &Context) {
         // The recording exception applies again: a dictation that outlived
         // the status window keeps its disc on screen.
         set_widget_visible(ctx, a.settings.overlay_visible || a.mode() == Mode::Recording);
+        // Mirror the visibility applied here (same invariant the hide paths
+        // keep): the generic vis-sync would otherwise see a stale Some(false)
+        // and re-run a redundant set_widget_visible next frame.
+        a.vis_synced = Some(a.settings.overlay_visible || a.mode() == Mode::Recording);
         // The console follows its OWN flag AND the root's visibility:
         // overlay_visible alone would re-show a console the user closed
         // before the update, and log_visible alone would resurrect it

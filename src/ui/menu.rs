@@ -810,6 +810,13 @@ fn menu_body(a: &mut App, ui: &mut egui::Ui, ctx: &Context, close: &mut bool) {
             a.menu_open = false;
             a.menu_at = None;
             a.menu_ready = false;
+            // Close the menu window THIS frame (like every other close
+            // path): the root hides in this same click, eframe runs no
+            // further pass, and an open menu would stay orphaned until
+            // the idle GC. Drop the style cache with it — a recreated
+            // window may reuse the same HWND value.
+            set_menu_visible(ctx, false);
+            a.menu_styled = None;
             set_widget_visible(ctx, a.mode() == Mode::Recording);
             set_log_visible(ctx, false);
             set_hint_visible(ctx, false);
@@ -862,17 +869,22 @@ fn menu_body(a: &mut App, ui: &mut egui::Ui, ctx: &Context, close: &mut bool) {
             // hide it here too, or it stays orphaned on screen until the
             // next restore (which would re-show it anyway).
             set_hint_visible(ctx, false);
-            // The toast's expiry check lives in the root's ui pass: with
-            // the root hidden it never runs and the toast window would
-            // hang on screen. draw_update_toast re-shows/re-arms it on
-            // restore (the shown flag decides). Mid-dictation the root
-            // stays visible and draw_update_toast re-shows it next frame
-            // anyway — the command is harmless there.
-            if crate::win32::glass_window_exists("v2t_upd") {
-                crate::ui::widget::hide_update_toast(ctx);
+            // Mid-dictation the root STAYS visible: the toast expiry check
+            // and draw_bubble run every frame and would resurrect both
+            // next frame — hiding them here only flickered one frame.
+            // (The hint is different: its restore is gated by hint_done,
+            // so it stays hidden.)
+            if !rec {
+                // The toast's expiry check lives in the root's ui pass: with
+                // the root hidden it never runs and the toast window would
+                // hang on screen. draw_update_toast re-shows/re-arms it on
+                // restore (the shown flag decides).
+                if crate::win32::glass_window_exists("v2t_upd") {
+                    crate::ui::widget::hide_update_toast(ctx);
+                }
+                // The welcome bubble is the same orphan class.
+                crate::ui::bubble::set_bubble_visible(ctx, false);
             }
-            // The welcome bubble is the same orphan class.
-            crate::ui::bubble::set_bubble_visible(ctx, false);
         }
         // Restoring plays the spawn animation like the tray toggle does;
         // the resting spot comes from the collapse preset or a capture.
@@ -893,5 +905,6 @@ fn menu_body(a: &mut App, ui: &mut egui::Ui, ctx: &Context, close: &mut bool) {
     if menu_button(ui, u.quit) {
         *close = true;
         a.quitting = true;
+        crate::app::set_quitting(true);
     }
 }

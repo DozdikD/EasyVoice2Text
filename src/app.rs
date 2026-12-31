@@ -446,8 +446,9 @@ impl App {
         // thread must not brick logging for the hook thread too.
         *LOG_TX.lock().unwrap_or_else(|e| e.into_inner()) = Some(log_tx);
         PTT.store(settings.ptt, Ordering::Relaxed);
-        // Before the host moves into the struct: the sound output needs it.
-        let sfx = crate::sfx::Sfx::new(&host);
+        // The sound engine holds its own default_host() handle; the
+        // struct's host moves into the App for the input stream.
+        let sfx = Some(crate::sfx::Sfx::new());
         App {
             mode: AtomicU8::new(Mode::Idle.as_u8()),
             capture_preview: String::new(),
@@ -781,6 +782,9 @@ pub fn start_recording() {
     a.buf.clear();
     a.acc.clear();
     a.live_text.clear();
+    // Fresh bubble height: the previous recording's tall card would be
+    // born around the "listening…" text and shrink a frame later.
+    a.bubble_h = 48.0;
     // Voice activation keeps a pre-roll of idle audio: prepend it so the
     // word that triggered the recording is not clipped (also helps a manual
     // start — the last moments before the click are kept).
@@ -820,6 +824,22 @@ pub fn start_recording() {
 /// Serialises the paste workers: two quick dictations could otherwise
 /// interleave clipboard-set / Ctrl+V and paste the newer text twice.
 static PASTE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Global mirror of App::quitting for threads that cannot borrow the App
+/// (the update worker runs on a fresh thread): it checks this before
+/// spawning the relaunch bat, so a Quit during the update is not undone
+/// by the restart seconds later.
+static QUITTING: AtomicBool = AtomicBool::new(false);
+
+/// Record the exit intent for non-UI threads (menu Quit, restart-exit).
+pub fn set_quitting(q: bool) {
+    QUITTING.store(q, Ordering::Relaxed);
+}
+
+/// Whether the app is on its way out.
+pub fn quitting() -> bool {
+    QUITTING.load(Ordering::Relaxed)
+}
 /// Number of paste workers still running (clipboard + focus settle +
 /// inject). The exit path waits for it to drain: closing the viewport
 /// right after `finish_recording` spawned one would kill the paste
@@ -1052,13 +1072,35 @@ impl eframe::App for VoiceApp {
             } else {
                 // Collapsing to the tray: the disc folds away (widget-side
                 // animation) and the window hides on the last frame.
-                self.app.collapse_at = Some(Instant::now());
-                self.app.collapse_base = None;
                 // The menu closes fully with the widget: restoring from the
                 // tray must not bring an open menu back.
                 self.app.menu_open = false;
                 self.app.menu_at = None;
                 self.app.menu_ready = false;
+                self.app.collapse_base = None;
+                // Hide the companion windows THIS frame, not on the last
+                // collapse frame: their draw gates (menu_open/welcome) are
+                // already off, so leaving them up would freeze them beside
+                // the shrinking disc for the whole ~350 ms slide. Every
+                // other hide path does the same.
+                ui::menu::set_menu_visible(ctx, false);
+                if glass_window_exists("v2t_upd") {
+                    ctx.send_viewport_cmd_to(
+                        egui::ViewportId::from_hash_of("v2t_upd"),
+                        ViewportCommand::Visible(false),
+                    );
+                }
+                ui::bubble::set_bubble_visible(ctx, false);
+                ui::shared::set_hint_visible(ctx, false);
+                if self.app.vis_synced == Some(false) {
+                    // Root already hidden (the update hid it): draw_widget
+                    // renders no frames, so an armed collapse_at would never
+                    // complete and the 16 ms cadence gate would spin in the
+                    // tray forever. There is no fold left to animate.
+                    self.app.collapse_at = None;
+                } else {
+                    self.app.collapse_at = Some(Instant::now());
+                }
             }
             // Apply right here: a hidden root window may render no frames,
             // so the ui()-side visibility sync would never run.
@@ -1151,17 +1193,13 @@ impl eframe::App for VoiceApp {
             }
         }
         // Keep the native window visibility in sync with settings. The
-        // Option starts unsynced so the first frame always applies the
-        // saved state.
+        // Option starts unsynced so the first frame always applies it —
+        // and App::new forces overlay_visible=true at launch, so that
+        // first frame always takes the SHOW branch below.
         let want = self.app.settings.overlay_visible
             // While dictating the disc shows even when "hidden", so there is
             // always a right-click target to get the menu back.
             || self.app.mode() == Mode::Recording;
-        // True only on the very first frame (the Option starts unsynced so
-        // the saved state always applies): a saved hidden state at launch
-        // means the disc never showed, and the hide branch below must not
-        // fold it away.
-        let first_sync = self.app.vis_synced.is_none();
         if self.app.vis_synced != Some(want) {
             self.app.vis_synced = Some(want);
             if want {
@@ -1174,16 +1212,6 @@ impl eframe::App for VoiceApp {
                     self.app.spawn_at = Some(Instant::now());
                     self.app.spawn_arm = 0;
                 }
-            } else if first_sync {
-                // Saved hidden state at launch: the disc never showed, so
-                // there is nothing to fold away. App::new arms the spawn
-                // animation unconditionally — clearing it here stops an
-                // invisible disc from flashing spawn + collapse (and the
-                // 16 ms frames behind them) at every launch.
-                self.app.spawn_at = None;
-                self.app.spawn_base = None;
-                self.app.collapse_at = None;
-                self.app.collapse_base = None;
             } else {
                 // Mirror of the spawn, faster: fold away, then hide.
                 self.app.collapse_at = Some(Instant::now());
@@ -1409,6 +1437,7 @@ impl eframe::App for VoiceApp {
         if self.app.quit_at.is_some_and(|t| Instant::now() >= t) {
             self.app.quit_at = None;
             self.app.quitting = true;
+            set_quitting(true);
         }
 
         if self.app.quitting {

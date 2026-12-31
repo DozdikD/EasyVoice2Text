@@ -2,6 +2,38 @@
 
 All notable changes to this project, tagged in git (`vX.Y.Z`).
 
+## [1.5.16] - 2026-12-31
+
+- **19 fixes**:
+  - sounds: the output stream rebuilds itself — a dead or missing device
+    (headset unplugged, a driver glitch at startup) no longer mutes the app
+    for good; the next chime re-opens the default device and drops the
+    stale queue.
+  - tray: TaskbarCreated is registered before the tray window is created (an
+    explorer restart landing in between used to lose the icon for good); the
+    icon retry burns its budget on every attempt and falls back to a slow
+    schedule instead of spinning NIM_ADD forever on a permanently failing
+    icon; the exit-race undo reports "not added" instead of a lying log.
+  - updates: a competitor's process from another session (ACCESS_DENIED on
+    OpenProcess) counts as alive — the temp sweep spares its tree; `\u`
+    surrogate pairs glue into one character; curl resumes partial downloads
+    (`-C -`); a crash between the rename and the copy is recovered at
+    startup (`restore_old_exe`); Quit during an update is no longer undone
+    by the relaunch bat.
+  - settings: `theme=` parses case-insensitively; `applied_tag` escapes
+    newlines like the device name.
+  - widget/menu: the tray-collapse hides companion windows in the same
+    frame (no frozen menu/bubble beside the shrinking disc) and never arms
+    a collapse on an already-hidden root (no 60 fps logic spin in the tray
+    after «Обновить»); the update button closes the menu window in the same
+    frame and drops the style cache; a mid-dictation hide no longer
+    flickers the toast/bubble; the collapse completion hands the PERSISTED
+    spot to the next spawn (a drop during the slide is not lost); recording
+    starts with a fresh bubble height; the status dismiss mirrors
+    vis_synced.
+  - vis-sync: the dead first_sync branch removed (App::new forces the
+    visible state at launch, so it could never run).
+
 ## [1.5.15] - 2026-12-31
 
 - **Tray left double-click toggles the widget**: the pair now fires exactly

@@ -289,7 +289,9 @@ impl Settings {
                 // Last valid value wins (same rule as overlay_x/y): a broken
                 // duplicate or a hand-edited "theme=bright" after a good one
                 // must not silently reset the saved theme back to auto.
-                "theme" => match v {
+                // Case-insensitive like bool_val: "Theme=Dark" is a valid
+                // hand edit, not a broken one.
+                "theme" => match v.to_ascii_lowercase().as_str() {
                     "auto" => s.theme = None,
                     "light" => s.theme = Some(true),
                     "dark" => s.theme = Some(false),
@@ -389,7 +391,10 @@ impl Settings {
             self.autostart,
             self.voice_mode,
             self.max_rec_secs,
-            self.applied_tag,
+            // Same line-splitting guard as `mic` above: a tag carrying
+            // \n/\r would break the ini line and lose the tail on load —
+            // applied_tag empties out and the same release re-offers.
+            self.applied_tag.replace(['\n', '\r'], " "),
         );
         // Atomic save: write a temp file, then rename over the target.
         // A plain fs::write truncates first — a crash/power loss mid-write

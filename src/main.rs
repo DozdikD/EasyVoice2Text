@@ -55,6 +55,9 @@ impl log::Log for StderrLog {
 }
 
 fn main() {
+    // Recovery first: a crash mid-update-swap can leave only the `.old`
+    // exe on disk, and nothing else would ever launch.
+    update::restore_old_exe();
     // The self-test bypasses the single-instance guard: it opens no window
     // and must run even while the app is already up (otherwise it would
     // exit silently with a success code and no output).

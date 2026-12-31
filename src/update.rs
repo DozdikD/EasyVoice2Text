@@ -21,14 +21,18 @@ fn cmd(prog: &str) -> Command {
 /// for a live process, its exit code otherwise. Used by the apply()
 /// sweep to spare a concurrent instance's in-flight update tree.
 fn pid_alive(pid: u32) -> bool {
-    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::Foundation::{CloseHandle, GetLastError};
     use windows_sys::Win32::System::Threading::{
         GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
     };
     unsafe {
         let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
         if h.is_null() {
-            return false;
+            // ACCESS_DENIED: the pid EXISTS but belongs to another user or
+            // session (RDP vs console, two profiles) — treat it as alive so
+            // the sweep spares the competitor's tree. Any other failure
+            // (invalid parameter) means the pid is really gone.
+            return GetLastError() == 5; // ERROR_ACCESS_DENIED
         }
         let mut code = 0u32;
         let ok = GetExitCodeProcess(h, &mut code) != 0;
@@ -46,6 +50,29 @@ static UPDATE_TX: std::sync::Mutex<Option<mpsc::Sender<String>>> =
 
 pub fn install_tx(tx: mpsc::Sender<String>) {
     *UPDATE_TX.lock().unwrap_or_else(|e| e.into_inner()) = Some(tx);
+}
+
+/// Startup recovery: apply() renames the running exe to `.old` and only
+/// THEN copies the new one over it. A crash (or power loss) between the
+/// two leaves ONLY the `.old` on disk — the launcher would never find an
+/// exe and the app would not start at all. Put the body back before
+/// anything else runs. Copy, not rename: the backup stays in place for
+/// the next update's own rollback logic.
+pub fn restore_old_exe() {
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    if exe.exists() {
+        return;
+    }
+    let old_name = format!(
+        "{}.old",
+        exe.file_name().and_then(|n| n.to_str()).unwrap_or("EasyVoice2Text")
+    );
+    let old = exe.with_file_name(old_name);
+    if old.exists() {
+        let _ = std::fs::copy(&old, &exe);
+    }
 }
 
 /// One step of the update pipeline, reported to the status window.
@@ -148,10 +175,34 @@ fn json_str(body: &str, key: &str) -> Option<String> {
                             b't' => out.push(b'\t'),
                             b'r' => out.push(b'\r'),
                             b'u' if k + 5 <= bytes.len() => {
-                                let cp = std::str::from_utf8(&bytes[k + 1..k + 5])
+                                let hex = std::str::from_utf8(&bytes[k + 1..k + 5])
                                     .ok()
-                                    .and_then(|s| u32::from_str_radix(s, 16).ok())
-                                    .and_then(char::from_u32);
+                                    .and_then(|s| u32::from_str_radix(s, 16).ok());
+                                let mut cp = hex.and_then(char::from_u32);
+                                // Glue a surrogate PAIR (\uD83C\uDF89 = one
+                                // emoji): a lone surrogate fails from_u32 and
+                                // the fallback below would emit "uD83C" as
+                                // literal text — visible in a tag or url.
+                                if cp.is_none()
+                                    && hex.is_some_and(|v| (0xD800..0xDC00).contains(&v))
+                                    && k + 11 <= bytes.len()
+                                    && bytes[k + 5] == b'\\'
+                                    && bytes[k + 6] == b'u'
+                                    && let Ok(s2) =
+                                        std::str::from_utf8(&bytes[k + 7..k + 11])
+                                    && let Ok(v2) = u32::from_str_radix(s2, 16)
+                                    && (0xDC00..0xE000).contains(&v2)
+                                {
+                                    let joined = 0x10000
+                                        + ((hex.unwrap() - 0xD800) << 10)
+                                        + (v2 - 0xDC00);
+                                    cp = char::from_u32(joined);
+                                    if cp.is_some() {
+                                        // Skip the second escape's head; the
+                                        // shared k += 4 below finishes it.
+                                        k += 6;
+                                    }
+                                }
                                 if let Some(cp) = cp {
                                     let mut buf = [0u8; 4];
                                     out.extend(cp.encode_utf8(&mut buf).bytes());
@@ -326,11 +377,16 @@ fn fetch_zip(dir: &std::path::Path, fallback: &str) -> Result<(usize, String), S
         };
         // Download with progress: curl runs as a child while we poll the
         // file size against the asset total and report the stage to the UI.
-        send_stage(Stage::Download(0, size));
+        // Seed the bar with any bytes a resumed (-C -) attempt already has.
+        let done0 = std::fs::metadata(&zip).map(|m| m.len()).unwrap_or(0) as usize;
+        send_stage(Stage::Download(done0, size));
         // A spawn hiccup retries like the other failure modes below
-        // instead of ending the whole fetch with a hard error.
+        // instead of ending the whole fetch with a hard error. `-C -`
+        // resumes a partial file from an earlier attempt: the per-attempt
+        // --max-time cap then bounds each try without restarting a slow
+        // (but steady) download from zero.
         let mut child = match cmd("curl.exe")
-            .args(["-sL", "--max-time", "300", "-o"])
+            .args(["-sL", "--max-time", "300", "-C", "-", "-o"])
             .arg(&zip)
             .arg(&url)
             .spawn()
@@ -537,6 +593,13 @@ pub fn apply(tag: &str, lang: &str) -> Result<(), String> {
     // fail with a sharing violation; the delayed cmd line retries after the
     // restart, when no holder is left.
     let _ = std::fs::remove_file(&old);
+    // Quit landed mid-update: the user asked the app to close, and the
+    // relaunch bat would resurrect it seconds after the exit. Skip the
+    // bat — the swap itself stands, so the next manual launch gets the
+    // new build. (The .old copy stays for the next apply() to retry.)
+    if crate::app::quitting() {
+        return Ok(());
+    }
     // The bat carries NO paths of its own: exe and old arrive through the
     // environment (Command::env passes values as native UTF-16), so the bat
     // body is pure ASCII and its file encoding never matters — cmd.exe
