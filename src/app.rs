@@ -395,6 +395,12 @@ impl App {
         // even if the app was quit with the console open.
         let mut settings = settings;
         settings.log_visible = false;
+        // The widget always greets a fresh launch: a previous session that
+        // ended collapsed in the tray must not drag the next one into the
+        // tray — and since the welcome toast only arms for a visible widget
+        // (welcome_at below), a hidden start would silently drop it too.
+        // Session-only reset: the ini keeps whatever was last saved there.
+        settings.overlay_visible = true;
         // The persisted segment choice wins: a custom pause of exactly a
         // preset value (2/5/10 s) is indistinguishable from the preset in
         // grace_ms alone, and deriving the selection from the value would
