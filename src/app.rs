@@ -29,6 +29,11 @@ const LOG_MAX_LINES: usize = 4000;
 /// Log-line sender installed by App::new: log_line routes through it so
 /// hook-thread lines never race the UI thread's log_hist.
 static LOG_TX: std::sync::Mutex<Option<mpsc::Sender<String>>> = std::sync::Mutex::new(None);
+/// Lines logged before App::new installs LOG_TX and the APP pointer
+/// (startup model loads): buffered and replayed into log_hist once the
+/// App exists — the log is the only place that can say so, and dropping
+/// the startup errors would hide a broken model pack from the console.
+static PRE_LOG: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 /// Mirror of settings.ptt for the watcher thread: the hotkey channel
 /// carries a snapshot taken AT EVENT TIME, so toggling PTT in the menu
 /// between press and release cannot mismatch the events.
@@ -400,6 +405,13 @@ impl App {
         if !GRACE_CHOICES_MS.contains(&settings.grace_ms) {
             settings.custom_grace_ms = settings.grace_ms;
         }
+        // Persist the derived selection back into settings: the local
+        // copy feeds App and the menu, but settings still carries the
+        // struct default — the first save() would write grace_choice=1
+        // while the behaviour uses the derived value, and after the
+        // restart the menu would highlight a preset the pause does not
+        // match (off-preset legacy value: menu "5 s", behaviour 7 s).
+        settings.grace_choice = grace_choice;
         // A stale/foreign language code would panic every session: fall back
         // to Russian when the loaded pack carries it, else to its first
         // language.
@@ -428,7 +440,15 @@ impl App {
             log_hotkey: LOG_HOTKEY_STR.parse().expect("bad log hotkey"),
             widget_hwnd: 0,
             win_icon_set: false,
-            log_hist: Vec::new(),
+            log_hist: {
+                // Replay the pre-App lines (startup model loads) so the
+                // console shows them from the first open.
+                let mut hist = Vec::new();
+                for l in PRE_LOG.lock().unwrap_or_else(|e| e.into_inner()).drain(..) {
+                    push_hist(&mut hist, l);
+                }
+                hist
+            },
             log_rx,
             ptt_rec: false,
             ptt_hold_id: None,
@@ -557,9 +577,16 @@ pub fn log_line(s: &str) {
     drop(tx);
     // Before App::new installs the pointer (startup model loads log here),
     // the thread-local is still null and nobody owns the history yet:
-    // drop the line instead of dereferencing null.
+    // buffer the line for replay into log_hist (see PRE_LOG) instead of
+    // dropping it — a broken model pack must stay visible in the console.
     let ptr = APP.with(|c| c.get());
     if ptr.is_null() {
+        let mut buf = PRE_LOG.lock().unwrap_or_else(|e| e.into_inner());
+        buf.push(s);
+        if buf.len() > LOG_MAX_LINES {
+            let cut = buf.len() - LOG_MAX_LINES;
+            buf.drain(..cut);
+        }
         return;
     }
     push_hist(&mut unsafe { &mut *ptr }.log_hist, s.to_string());
@@ -971,8 +998,12 @@ impl eframe::App for VoiceApp {
                 // restore path: a console closed with X stays closed.
                 ui::shared::set_log_visible(ctx, self.app.settings.log_visible);
                 // The generic vis-sync below skips an already-synced state,
-                // so the hint needs restoring here as well.
-                ui::shared::set_hint_visible(ctx, true);
+                // so the hint needs restoring here as well — but only when
+                // it was never dismissed: a resurrected hint whose 5 s
+                // timer already expired would flash for a full cycle.
+                if !self.app.hint_done {
+                    ui::shared::set_hint_visible(ctx, true);
+                }
                 // The disc may already be on screen (mid-dictation the rec
                 // contract keeps it visible): replaying the spawn would
                 // pop a resting disc away and back.
@@ -1209,17 +1240,20 @@ impl eframe::App for VoiceApp {
         // Update-pipeline stages: drive the status window (download %,
         // unpack, install, restart).
         while let Ok(st) = self.app.update_status_rx.try_recv() {
-            let restart = matches!(st, crate::update::Stage::Restart);
+            // The restart stage carries the tag of the build ACTUALLY
+            // downloaded (fetch_zip re-fetches releases/latest; the badge
+            // tag may have moved on to a newer release mid-download):
+            // persist that one, or the next check would compare the wrong
+            // tag and swallow (or re-offer) a release.
+            let restart_tag = match &st {
+                crate::update::Stage::Restart(t) => Some(t.clone()),
+                _ => None,
+            };
             self.app.upd_status = Some(st);
-            if restart {
-                // Record the applied release tag: a rebuilt asset with the
-                // same tag must not re-arm the update loop after the
-                // relaunch (the new build still reports the old version).
-                if let Some(tag) = self.app.update.clone() {
-                    self.app.settings.applied_tag = tag.clone();
-                    self.app.settings.save();
-                    *APPLIED_MIRROR.lock().unwrap_or_else(|e| e.into_inner()) = tag;
-                }
+            if let Some(tag) = restart_tag {
+                self.app.settings.applied_tag = tag.clone();
+                self.app.settings.save();
+                *APPLIED_MIRROR.lock().unwrap_or_else(|e| e.into_inner()) = tag;
                 // The relaunch cmd sleeps ~2 s before starting the new
                 // build; give the Restart frame a moment to show, then
                 // take the normal exit path (tray removal + viewport

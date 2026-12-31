@@ -36,8 +36,10 @@ pub enum Stage {
     Unpack,
     /// Swapping the exe and refreshing the models.
     Install,
-    /// Relaunching into the new build.
-    Restart,
+    /// Relaunching into the new build; the string is the tag of the
+    /// release actually installed (fetch_zip re-fetches releases/latest,
+    /// so it may differ from the tag the check reported).
+    Restart(String),
     /// The pipeline failed; the string is the human-readable reason.
     Failed(String),
 }
@@ -278,9 +280,11 @@ fn zip_asset(body: &str) -> Option<(String, usize)> {
 
 /// Fetch the release API, pick the zip asset and download it into `dir`,
 /// retrying while the asset list is empty or the response is not a zip:
-/// a release re-upload can 404 a URL we already fetched. Returns the asset
-/// size (the progress-bar total).
-fn fetch_zip(dir: &std::path::Path) -> Result<usize, String> {
+/// a release re-upload can 404 a URL we already fetched. Returns the
+/// asset size (the progress-bar total) and the release tag of the
+/// downloaded asset (the API body may have moved to a newer release
+/// between the check and this fetch — the caller persists THIS tag).
+fn fetch_zip(dir: &std::path::Path) -> Result<(usize, String), String> {
     use std::io::Read;
     let zip = dir.join("update.zip");
     let mut last = String::from("no zip asset");
@@ -335,9 +339,9 @@ fn fetch_zip(dir: &std::path::Path) -> Result<usize, String> {
             // negative. With size==0 (the API asset carried no size) the
             // clamp would pin the bar at (0, 0) for the whole download:
             // send the raw done instead — the widget treats total 0 as
-            // "unknown" and shows the byte count alone. The fetch itself
-            // still accepts the file (the tar check below validates it on
-            // its own terms).
+            // "unknown" and shows the indeterminate label (no bar, no
+            // numbers). The fetch itself still accepts the file (the
+            // tar check below validates it on its own terms).
             let shown = if size > 0 { done.min(size) } else { done };
             send_stage(Stage::Download(shown, size));
             std::thread::sleep(std::time::Duration::from_millis(150));
@@ -358,7 +362,8 @@ fn fetch_zip(dir: &std::path::Path) -> Result<usize, String> {
             // (the stale size is wrong, not the bytes) — in BOTH directions:
             // a smaller replacement would otherwise burn all eight retries.
             if tar_lists(&zip) {
-                return Ok(got);
+                let tag = json_str(&body, "\"tag_name\":").unwrap_or_default();
+                return Ok((got, tag));
             }
             last = format!("download failed ({got}/{size} bytes)");
             std::thread::sleep(std::time::Duration::from_secs(2));
@@ -386,7 +391,8 @@ fn fetch_zip(dir: &std::path::Path) -> Result<usize, String> {
                 std::thread::sleep(std::time::Duration::from_secs(2));
                 continue;
             }
-            return Ok(size);
+            let tag = json_str(&body, "\"tag_name\":").unwrap_or_default();
+            return Ok((size, tag));
         }
         last = "download failed".into();
         std::thread::sleep(std::time::Duration::from_secs(2));
@@ -431,7 +437,7 @@ pub fn apply(_tag: &str, lang: &str) -> Result<(), String> {
         .join(format!("EasyVoice2Text-update-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    fetch_zip(&dir)?;
+    let fetched_tag = fetch_zip(&dir)?.1;
     let zip = dir.join("update.zip");
     send_stage(Stage::Unpack);
     let ok = cmd("tar.exe")
@@ -530,6 +536,9 @@ pub fn apply(_tag: &str, lang: &str) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     // Announce the restart only AFTER the cmd actually spawned: a spawn
     // failure returns Err, and the UI must not arm the restart-exit.
-    send_stage(Stage::Restart);
+    // The tag travels WITH the stage: it is the release that was
+    // actually downloaded, which the UI may no longer know by then
+    // (a newer release landing mid-download replaces `update`).
+    send_stage(Stage::Restart(fetched_tag));
     Ok(())
 }

@@ -628,8 +628,12 @@ pub fn draw_widget(a: &mut App, ctx: &Context, ui: &mut egui::Ui) {
     // that the pointer is up. Without this a stale flag survives into
     // every later frame, and the else-branch above re-arms drag_persist
     // each frame — a full ini rewrite per frame for the rest of the run.
+    // menu_absorb goes the same way: the release frame above already
+    // consumed it (line ~593); surviving a gesture it would only swallow
+    // a later click when the release frame was skipped.
     if !response.is_pointer_button_down_on() {
         a.drag_moved = false;
+        a.menu_absorb = false;
     }
 }
 
@@ -1003,7 +1007,7 @@ pub fn draw_update_status(a: &mut App, ctx: &Context) {
             *DL_LINE.lock().unwrap_or_else(|e| e.into_inner()) = None;
             (u.upd_install.to_string(), None)
         }
-        crate::update::Stage::Restart => {
+        crate::update::Stage::Restart(_) => {
             *DL_HIST.lock().unwrap_or_else(|e| e.into_inner()) = None;
             *DL_LINE.lock().unwrap_or_else(|e| e.into_inner()) = None;
             (u.upd_restart.to_string(), None)

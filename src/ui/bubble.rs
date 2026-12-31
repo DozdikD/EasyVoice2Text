@@ -6,7 +6,7 @@
 use egui::{Color32, Context, Pos2, Vec2, ViewportBuilder, ViewportCommand};
 
 use crate::app::{App, Mode};
-use crate::ui::shared::{fit_height, glass_tint, screen_rect_pt, widget_rect};
+use crate::ui::shared::{fit_height, glass_tint, ppp_of, screen_rect_pt, widget_rect};
 use crate::win32::BUBBLE_TITLE;
 
 /// Viewport id of the live-transcription bubble.
@@ -145,7 +145,18 @@ pub fn draw_bubble(a: &mut App, ctx: &Context) {
     // Anchor next to the widget window. (Built AFTER the welcome
     // measurement above: the welcome block updates a.bubble_h, and a
     // viewport built before that would be born at the stale height.)
-    let wr = widget_rect(ctx);
+    // Mixed point spaces (same class as the menu): the widget rect is in
+    // the ROOT viewport's points while the screen bounds are in the
+    // bubble's — convert before the flip/clamp math, or dragging the
+    // widget onto a differently-scaled monitor mid-recording would throw
+    // the bubble off by the scale factor.
+    let wr0 = widget_rect(ctx);
+    let k = ctx.viewport(|v| v.input.pixels_per_point).max(0.01) / ppp_of(ctx, bubble_vp());
+    let wr = if (k - 1.0).abs() < 0.01 {
+        wr0
+    } else {
+        egui::Rect::from_min_max(wr0.min * k, wr0.max * k)
+    };
     let sr = screen_rect_pt(ctx, bubble_vp());
     // The welcome height may exceed MAX_H (see above); the screen-rect
     // clamp below keeps the window on-screen regardless.

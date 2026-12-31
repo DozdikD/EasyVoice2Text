@@ -10,7 +10,7 @@ use std::sync::Mutex;
 use eframe::egui::Context;
 use global_hotkey::hotkey::{Code, Modifiers};
 
-use windows_sys::Win32::Foundation::{GetLastError, HWND, LPARAM, LRESULT, SetLastError, WPARAM};
+use windows_sys::Win32::Foundation::{ERROR_CLASS_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, SetLastError, WPARAM};
 use windows_sys::Win32::Graphics::Dwm::{
     DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_SYSTEMBACKDROP_TYPE,
     DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE,
@@ -1248,8 +1248,14 @@ unsafe fn create_tray() {
         hIconSm: std::ptr::null_mut(),
     };
     if unsafe { RegisterClassExW(&wc) } == 0 {
-        tray_err();
-        return;
+        // A retry after a failed CreateWindowExW below hits the already-
+        // registered class: that is success, not failure — without this
+        // every retry would die here and the tray would stay lost for
+        // the whole session (plus an error line every 3.2 s).
+        if unsafe { GetLastError() } != ERROR_CLASS_ALREADY_EXISTS {
+            tray_err();
+            return;
+        }
     }
     let hwnd = unsafe {
         CreateWindowExW(
