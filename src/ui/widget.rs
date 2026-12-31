@@ -720,6 +720,22 @@ pub fn hide_update_toast(ctx: &Context) {
 /// gestures. Shown at every launch (after the welcome toast), dismissed by
 /// the first widget click or after 5 s.
 pub fn draw_hint(a: &mut App, ctx: &Context) {
+    // Root hidden (tray, or a launch with overlay_visible=false): the
+    // tooltip must not float beside an invisible disc — the same orphan
+    // class bubble.rs gates against. Freezing here also freezes the
+    // 5 s budget: without this gate the hidden root's ~1 s poll frames
+    // keep the timer running and a tray period longer than 5 s burns
+    // the hint before it is ever seen (the restore gates then skip a
+    // hint_done window).
+    if !(a.settings.overlay_visible || a.mode() == Mode::Recording) {
+        if crate::win32::glass_window_exists("v2t_hint") {
+            crate::ui::shared::set_hint_visible(ctx, false);
+        }
+        if a.hint_at.is_some() {
+            a.hint_at = Some(std::time::Instant::now());
+        }
+        return;
+    }
     // The status window owns the screen while an update runs: the hint
     // must not float beside the hidden disc over it. The status window
     // keeps the root pass alive, so without this gate the hint
@@ -1127,11 +1143,7 @@ pub fn draw_update_status(a: &mut App, ctx: &Context) {
         .with_transparent(true)
         .with_always_on_top()
         .with_taskbar(false)
-        .with_inner_size(if exists {
-            egui::vec2(w, h)
-        } else {
-            to_birth_sz(ctx, egui::vec2(w, h))
-        })
+        .with_inner_size(to_birth_sz(ctx, egui::vec2(w, h)))
         .with_resizable(false);
     if !exists {
         builder = builder.with_position(to_birth_pt(ctx, pos));
@@ -1186,6 +1198,17 @@ pub fn draw_update_status(a: &mut App, ctx: &Context) {
     );
     if dismiss {
         a.upd_status = None;
+        // Hide the window THIS frame: the Failed stage asks for no
+        // repaints, so without the command the dismissed window (with
+        // its clicked button) would sit on screen until the ~1 s idle
+        // poll GCs it on the next root frame — the same class the Esc
+        // menu path fixes in app.rs.
+        if crate::win32::glass_window_exists("v2t_updst") {
+            ctx.send_viewport_cmd_to(
+                egui::ViewportId::from_hash_of("v2t_updst"),
+                ViewportCommand::Visible(false),
+            );
+        }
         // A tag found while the status window was up reached only the
         // badge (the toast gate drops it mid-run): give it the toast
         // now, otherwise it would stay hidden until the next periodic
@@ -1205,11 +1228,11 @@ pub fn draw_update_status(a: &mut App, ctx: &Context) {
         // console == overlay_visible && log_visible, like every other
         // restore path in app.rs).
         set_log_visible(ctx, a.settings.overlay_visible && a.settings.log_visible);
-        // The hint follows the same restore contract as the tray paths:
-        // do_update hid it via the menu, and a hint that was never
-        // dismissed comes back (the draw_hint timer still ends it in
-        // real time, so it cannot linger).
-        if !a.hint_done {
+        // The hint follows the same restore contract as the tray paths,
+        // INCLUDING the root-visibility gate: a hint that was never
+        // dismissed comes back only beside a visible disc (draw_hint's
+        // timer freezes while the root hides, so it cannot linger).
+        if !a.hint_done && (a.settings.overlay_visible || a.mode() == Mode::Recording) {
             crate::ui::shared::set_hint_visible(ctx, true);
         }
     }

@@ -92,7 +92,7 @@ fn ver(s: &str) -> Option<(u32, u32, u32)> {
     // A pre-release suffix ("1.6.0-rc1") rides on the last component:
     // strip it BEFORE parsing, or "0-rc1" fails to parse and reads as 0 —
     // an rc of the current version would then look OLDER than the release.
-    let s = s.trim().split('-').next().unwrap_or("");
+    let s = s.trim().split(['-', '+']).next().unwrap_or("");
     let mut p = s.trim_start_matches(['v', 'V']).split('.');
     let a = p.next()?.trim().parse().ok()?;
     // A one-component tag ("v1") reads as 1.0: like the two-component

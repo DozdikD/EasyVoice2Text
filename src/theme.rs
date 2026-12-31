@@ -113,18 +113,27 @@ fn modern_visuals(light: bool) -> egui::Visuals {
     v
 }
 
+/// True once install_fonts registered the named "Segoe UI" families.
+/// apply_theme reads it: on a trimmed Windows without any of the three
+/// faces the named families would resolve to an empty chain (epaint
+/// logs "No text will be visible"), so the named text styles are only
+/// inserted when the families exist.
+static FAMILIES_READY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Push the theme into the context: visuals, Segoe UI text styles, log chrome.
 pub fn apply_theme(ctx: &Context, light: bool) {
     ctx.set_visuals(modern_visuals(light));
     ctx.global_style_mut(|s| {
-        s.text_styles.insert(
-            egui::TextStyle::Body,
-            egui::FontId::new(14.0, egui::FontFamily::Name("Segoe UI".into())),
-        );
-        s.text_styles.insert(
-            egui::TextStyle::Heading,
-            egui::FontId::new(14.5, egui::FontFamily::Name("Segoe UI Semibold".into())),
-        );
+        if FAMILIES_READY.load(std::sync::atomic::Ordering::Relaxed) {
+            s.text_styles.insert(
+                egui::TextStyle::Body,
+                egui::FontId::new(14.0, egui::FontFamily::Name("Segoe UI".into())),
+            );
+            s.text_styles.insert(
+                egui::TextStyle::Heading,
+                egui::FontId::new(14.5, egui::FontFamily::Name("Segoe UI Semibold".into())),
+            );
+        }
         // Breathing room for the modern look.
         s.spacing.item_spacing = egui::vec2(10.0, 7.0);
         s.spacing.button_padding = egui::vec2(12.0, 6.0);
@@ -197,4 +206,7 @@ pub fn install_fonts(ctx: &Context) {
     }
     defs.families.insert(egui::FontFamily::Proportional, chain);
     ctx.set_fonts(defs);
+    // Both named families are registered above (each resolves to a
+    // loaded key), so apply_theme may insert the named text styles.
+    FAMILIES_READY.store(true, std::sync::atomic::Ordering::Relaxed);
 }

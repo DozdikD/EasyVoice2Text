@@ -1444,6 +1444,16 @@ static TRAY_ICON_TRIES: std::sync::atomic::AtomicU32 = std::sync::atomic::Atomic
 /// Remove the tray icon on app exit so no ghost icon lingers in the
 /// notification area until hover.
 pub fn remove_tray() {
+    // Burn the retry budget FIRST, before reading TRAY_HWND and sending
+    // NIM_DELETE: the pump thread can pass its retry gates just before
+    // this store and re-add the icon after the delete — with the flags
+    // already burned, tray_notify_add's own EXITING check (the last line
+    // of defence) is guaranteed to see true and undo the add. Storing
+    // after the delete would leave a window where the pump's false-load
+    // slips past both the gates and the self-delete.
+    TRAY_EXITING.store(true, std::sync::atomic::Ordering::Relaxed);
+    TRAY_ICON_OK.store(true, std::sync::atomic::Ordering::Relaxed);
+    TRAY_ICON_TRIES.store(6, std::sync::atomic::Ordering::Relaxed);
     let h = *TRAY_HWND.lock().unwrap_or_else(|e| e.into_inner());
     if h != 0 {
         let mut nid: NOTIFYICONDATAW = unsafe { std::mem::zeroed() };
@@ -1453,15 +1463,6 @@ pub fn remove_tray() {
         nid.uFlags = NIF_MESSAGE;
         unsafe { Shell_NotifyIconW(NIM_DELETE, &nid) };
     }
-    // Burn the retry budget: while the process is winding down the pump
-    // loop can still run one more iteration, and a pending retry (first
-    // NIM_ADD rejected by explorer, or mic_icon() still failing) would
-    // re-add the icon AFTER this delete — a ghost until hover. TRAY_ICON_OK
-    // latches both retry sites off with one store; TRAY_EXITING covers the
-    // two re-add sites that ignore those flags (see its doc comment).
-    TRAY_EXITING.store(true, std::sync::atomic::Ordering::Relaxed);
-    TRAY_ICON_OK.store(true, std::sync::atomic::Ordering::Relaxed);
-    TRAY_ICON_TRIES.store(6, std::sync::atomic::Ordering::Relaxed);
     // The shared HICON (MIC_ICON) is NOT destroyed here: the widget window
     // still references it through WM_SETICON until it closes a few frames
     // later, and destroying it now would garble the taskbar icon in the

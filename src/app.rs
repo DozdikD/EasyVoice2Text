@@ -490,7 +490,11 @@ impl App {
             collapse_at: None,
             collapse_base: None,
             hint_at: None,
-            hint_done: false,
+            // Same invariant the menu toggle keeps (menu.rs: a disabled
+            // hint is a done hint): the restore paths gate on hint_done,
+            // so starting with the hint off must not send them into a
+            // Visible(true) command that draw_hint cancels the same frame.
+            hint_done: !settings.hint_enabled,
             sw_anim: if settings.hint_enabled { 1.0 } else { 0.0 },
             as_w_anim: if settings.autostart { 1.0 } else { 0.0 },
             ptt_anim: if settings.ptt { 1.0 } else { 0.0 },
