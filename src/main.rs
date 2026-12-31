@@ -55,6 +55,16 @@ impl log::Log for StderrLog {
 }
 
 fn main() {
+    // The panic hook goes FIRST: everything below it (restore_old_exe,
+    // the instance mutex, DPI awareness) runs before a window exists,
+    // and under the windows subsystem a panic there would vanish with
+    // no console. The hook is process-wide (UI thread, hook thread,
+    // workers). run_native only returns Err for eframe's own failures —
+    // an app panic propagates through it instead of becoming an Err.
+    std::panic::set_hook(Box::new(|info| {
+        win32::error_box(&format!("EasyVoice2Text: {info}"));
+    }));
+
     // Recovery first: a crash mid-update-swap can leave only the `.old`
     // exe on disk, and nothing else would ever launch.
     update::restore_old_exe();
@@ -67,15 +77,6 @@ fn main() {
         return;
     }
     set_dpi_awareness();
-
-    // Under the windows subsystem a panic would vanish (no console):
-    // surface it in a message box, like the model-load error below. The
-    // hook is process-wide (UI thread, hook thread, workers). run_native
-    // only returns Err for eframe's own failures — an app panic
-    // propagates through it instead of becoming an Err.
-    std::panic::set_hook(Box::new(|info| {
-        win32::error_box(&format!("EasyVoice2Text: {info}"));
-    }));
 
     if std::env::var_os("EV2T_LOG").is_some() {
         let _ = log::set_boxed_logger(Box::new(StderrLog));

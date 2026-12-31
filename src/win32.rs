@@ -1153,12 +1153,23 @@ pub unsafe fn make_mic_icon() -> usize {
     };
     let mut bits: *mut std::ffi::c_void = std::ptr::null_mut();
     let hdc = unsafe { GetDC(HWND::default()) };
+    unsafe { SetLastError(0) };
     let hbmp =
         unsafe { CreateDIBSection(hdc, &bmi, DIB_RGB_COLORS, &mut bits, std::ptr::null_mut(), 0) };
+    // Capture BEFORE ReleaseDC: its success can overwrite the last error.
+    let dib_err = unsafe { GetLastError() };
     unsafe { ReleaseDC(HWND::default(), hdc) };
     if bits.is_null() {
-        // DIB allocation failed: nothing to paint into, hand back no icon.
+        // DIB allocation failed: nothing to paint into, hand back no
+        // icon. Same budget + log as the CreateIconIndirect failure
+        // below — a permanently failing desktop (exhausted heap) must
+        // not be silent: the tray retry loop and the taskbar path both
+        // spin around the missing icon.
         unsafe { DeleteObject(hbmp as _) };
+        if ICON_ERR_LOGS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 3 {
+            let u = crate::i18n::ui(&hook_lang());
+            crate::app::log_line(&crate::i18n::fill(u.icon_err, &[&dib_err]));
+        }
         return 0;
     }
     let px = bits as *mut u32;

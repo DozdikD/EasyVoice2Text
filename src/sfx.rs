@@ -197,13 +197,13 @@ impl Sfx {
     }
 
     /// Queue a mono tone, expanded to the device channel count.
+    ///
+    /// No dead-check/rebuild here: the only callers (start/stop) already
+    /// rebuild against the live config before synthesizing — a second
+    /// attempt here would re-enumerate the devices on every chime while
+    /// the device stays absent (the pre-rebuild in start/stop is the
+    /// single retry point per chime).
     fn push(&self, mono: &[f32]) {
-        // Lazy rebuild: the device died or never existed — a chime is the
-        // natural retry point. On success the queue was cleared, so the
-        // new blip rings clean.
-        if self.dead.load(Ordering::Relaxed) {
-            self.rebuild();
-        }
         let (sr, ch) = *self.cfg.lock().unwrap_or_else(|e| e.into_inner());
         let ch = ch.max(1);
         // Poison-tolerant like the drain callback: the queue holds plain

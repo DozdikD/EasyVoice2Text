@@ -4,8 +4,8 @@ use std::path::PathBuf;
 
 use eframe::egui::{self, Context};
 
-/// Fluent / Win11 egui theme: 8 px flyout corners, 4 px control corners,
-/// hairline strokes, system-accent selection, tinted fill buttons.
+/// Fluent / Win11 egui theme: 12 px window/menu corners, 10 px widget
+/// pill, hairline strokes, system-accent selection, tinted fill buttons.
 fn modern_visuals(light: bool) -> egui::Visuals {
     let mut v = if light {
         egui::Visuals::light()

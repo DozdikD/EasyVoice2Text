@@ -2,6 +2,40 @@
 
 All notable changes to this project, tagged in git (`vX.Y.Z`).
 
+## [1.5.18] - 2026-12-31
+
+- **9 fixes**:
+  - updates: a 404 body ("Not Found") written by curl without `-f` no
+    longer poisons every retry — the non-PK file is dropped, so the next
+    attempt fetches a fresh URL from zero instead of resuming the garbage
+    to full size and failing the magic check until the budget is spent.
+  - hotkeys: a PTT press landing on a running recording now adopts the
+    hold — its release stops it (tap = stop). Previously the release only
+    cleared the stale toggle flag of the previous toggle-starting hold,
+    and the recording survived one more full tap when PTT was switched on
+    mid-recording.
+  - widget: the generic hide path (overlay setting flip) hides the menu /
+    toast / bubble / hint in the SAME frame, like the tray toggle — the
+    menu window no longer freezes beside the shrinking disc for the whole
+    ~350 ms slide.
+  - startup: the panic hook is installed before restore_old_exe / the
+    instance mutex / DPI awareness — a panic in that pre-window phase
+    used to vanish with no console (windows subsystem).
+  - lifetime: the boxed App is leaked (no-op Drop) — the hook and update
+    threads hold raw App pointers they dereference until process exit;
+    eframe dropped the App when the event loop returned.
+  - icon: a failed CreateDIBSection now logs through the same shared
+    error budget as the CreateIconIndirect failure — a permanently
+    failing desktop was silent where the retry loop spins around the
+    missing icon.
+  - sounds: the redundant dead-check/rebuild in the queue push is gone —
+    start/stop already rebuild against the live config before
+    synthesizing; the second attempt re-enumerated the devices on every
+    chime while the device stayed absent.
+  - comments: theme header (12 px window/menu corners, 10 px widget pill,
+    not 8/4) and the spawn-curve comment (slow-in smoothstep + sin²
+    bounce, not ease-out-back — the formula below is the truth).
+
 ## [1.5.17] - 2026-12-31
 
 - **9 fixes**:

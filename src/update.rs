@@ -483,6 +483,13 @@ fn fetch_zip(dir: &std::path::Path, fallback: &str) -> Result<(usize, String), S
                 .unwrap_or_else(|| fallback.to_string());
             return Ok((size, tag));
         }
+        // Garbage on disk: a 404 body (no `-f`, so curl wrote "Not
+        // Found" and exited 0) that the next `-C -` attempt resumed
+        // over to full size, or any other non-PK prefix. Drop it so
+        // the retry really fetches a fresh URL from zero — without
+        // this every remaining attempt resumes the same garbage and
+        // fails the magic check until the retry budget is spent.
+        let _ = std::fs::remove_file(&zip);
         last = "download failed".into();
         std::thread::sleep(std::time::Duration::from_secs(2));
     }

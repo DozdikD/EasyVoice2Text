@@ -1004,6 +1004,16 @@ pub struct VoiceApp {
     pub app: App,
 }
 
+// No-op drop, on purpose: eframe drops the boxed App when run_native
+// returns, but the hook thread and the update thread hold raw App
+// pointers (win32::AppPtr) that they keep dereferencing until process
+// exit — a freed App would be a use-after-free for them. Suppressing
+// the drop keeps the memory mapped for the whole process; the cost is
+// one App per process, reclaimed at exit anyway.
+impl Drop for VoiceApp {
+    fn drop(&mut self) {}
+}
+
 impl eframe::App for VoiceApp {
     /// Fully transparent clear color: every window paints its own glass
     /// background (the widget disc, the menu card), so nothing else shows.
@@ -1219,6 +1229,23 @@ impl eframe::App for VoiceApp {
                 self.app.menu_open = false;
                 self.app.menu_at = None;
                 self.app.menu_ready = false;
+                // Same-frame companion hide as the tray toggle (its
+                // comment: "Every other hide path does the same"). The
+                // menu is the critical one — draw_menu is gated by
+                // menu_open and runs no further, so its window would
+                // freeze beside the shrinking disc for the whole ~350 ms
+                // slide. Toast/bubble/hint self-heal at collapse
+                // completion, but hiding them here keeps this path
+                // identical to the tray one.
+                ui::menu::set_menu_visible(ctx, false);
+                if glass_window_exists("v2t_upd") {
+                    ctx.send_viewport_cmd_to(
+                        egui::ViewportId::from_hash_of("v2t_upd"),
+                        ViewportCommand::Visible(false),
+                    );
+                }
+                ui::bubble::set_bubble_visible(ctx, false);
+                ui::shared::set_hint_visible(ctx, false);
             }
             // The console follows the hide/show setting AND its own
             // log_visible flag, not the recording exception: collapsing to
@@ -1367,6 +1394,22 @@ impl eframe::App for VoiceApp {
                                 self.app.toggle_hold = false;
                                 self.app.rec_by_voice = false;
                                 start_recording();
+                            } else {
+                                // A PTT press landing on a RUNNING
+                                // recording adopts the hold: the press
+                                // did not start it, so its release must
+                                // stop it (tap = stop). Without this the
+                                // release would only clear the stale
+                                // toggle_hold of the PREVIOUS
+                                // toggle-starting hold, and the recording
+                                // would survive one more full tap — the
+                                // contract broken by one tap when PTT was
+                                // switched on mid-recording. The
+                                // toggle-STARTING hold (its press ran in
+                                // the toggle branch while ptt was still
+                                // false) keeps its keep-going contract:
+                                // this else never runs for it.
+                                self.app.toggle_hold = false;
                             }
                         }
                         HotKeyState::Released => {

@@ -159,9 +159,11 @@ pub fn draw_widget(a: &mut App, ctx: &Context, ui: &mut egui::Ui) {
     let radius = (available.x.min(available.y) / 2.0) - 3.0;
     let p = palette(a.theme_light);
     // Spawn animation: ~700 ms after (re)show (0.12 s fade-in lead +
-    // the 0.6 s ease-out-back slide). Fade uses smoothstep (no
-    // velocity kick at either end); scale uses ease-out-back with a gentle
-    // overshoot, starting clearly small, so the widget visibly unfolds.
+    // the 0.6 s slide). Fade uses smoothstep (no velocity kick at either
+    // end); scale is a slow-in smoothstep plus a soft sin² bounce at the
+    // end, starting clearly small, so the widget visibly unfolds. (The
+    // formula below is the truth — an earlier ease-out-back front-loaded
+    // the pop into the first frames and read as an instant appearance.)
     // A primary grab during the animation wins: stop moving the window —
     // and put it back on its resting spot first, or the (persisted) drop
     // position keeps the mid-slide offset. A right-click only opens the
