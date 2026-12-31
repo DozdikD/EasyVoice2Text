@@ -29,7 +29,11 @@ pub fn center_widget(ctx: &Context) {
 /// Show or hide the widget window. The tray icon stays as the restore path
 /// while hidden.
 pub fn set_widget_visible(ctx: &Context, on: bool) {
-    ctx.send_viewport_cmd(ViewportCommand::Visible(on));
+    // Explicit ROOT target on purpose: the menu's hide/show buttons call
+    // this from INSIDE the menu's nested immediate pass, where a bare
+    // send would address the pass's current viewport (the menu window)
+    // and leave the disc on screen.
+    ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, ViewportCommand::Visible(on));
 }
 
 /// Show or hide the debug console together with the widget: collapsing to

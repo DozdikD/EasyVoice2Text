@@ -1002,34 +1002,11 @@ impl eframe::App for VoiceApp {
         }
         // Tray icon clicks (set by tray_proc on the hook thread).
         if TRAY_MENU.swap(false, Ordering::Relaxed) {
-            // A hidden root window runs no ui pass, so the menu viewport
-            // would never be created: reveal the widget together with the
-            // menu (the tray's "open settings" gesture).
-            if !self.app.settings.overlay_visible {
-                self.app.settings.overlay_visible = true;
-                self.app.settings.save();
-                self.app.vis_synced = Some(true);
-                ui::shared::set_widget_visible(ctx, true);
-                // The console follows its own setting, like every other
-                // restore path: a console closed with X stays closed.
-                ui::shared::set_log_visible(ctx, self.app.settings.log_visible);
-                // The generic vis-sync below skips an already-synced state,
-                // so the hint needs restoring here as well — but only when
-                // it was never dismissed: a resurrected hint whose 5 s
-                // timer already expired would flash for a full cycle.
-                if !self.app.hint_done {
-                    ui::shared::set_hint_visible(ctx, true);
-                }
-                // The disc may already be on screen (mid-dictation the rec
-                // contract keeps it visible): replaying the spawn would
-                // pop a resting disc away and back.
-                if self.app.mode() != Mode::Recording {
-                    self.app.spawn_at = Some(Instant::now());
-                    self.app.spawn_arm = 0;
-                }
-                self.app.collapse_at = None;
-                self.app.collapse_base = None;
-            }
+            // The gesture opens the MENU ONLY: a hidden widget stays hidden
+            // until "Show mic" in the menu (or the tray's left click) brings
+            // it back. Keeping the root's pass alive on a hidden root is the
+            // paint-while-hidden chain below — the root's ui pass is what
+            // registers the menu viewport and reveals it once measured.
             // A second tray click while the menu is already open must not
             // restart the slide-in (it would also reset the measured
             // height for a frame): the menu stays as it is.
@@ -1040,6 +1017,16 @@ impl eframe::App for VoiceApp {
                 self.app.menu_at = Some(Instant::now());
                 self.app.menu_ready = false;
             }
+        }
+        // Menu open on a HIDDEN root: eframe runs no pass for a hidden root
+        // window, and the root's ui pass is what registers the menu viewport
+        // (show_viewport_immediate) and reveals it once the style and the
+        // content measure are ready. A single paint-while-hidden request from
+        // the gesture frame would leave the menu created but never revealed,
+        // so re-queue it every frame while this state lasts; the chain stops
+        // by itself the moment the menu closes or the root shows again.
+        if self.app.menu_open && self.app.vis_synced == Some(false) {
+            ctx.send_viewport_cmd(ViewportCommand::RequestPaintWhileHidden);
         }
         if TRAY_TOGGLE.swap(false, Ordering::Relaxed) {
             self.app.settings.overlay_visible = !self.app.settings.overlay_visible;
