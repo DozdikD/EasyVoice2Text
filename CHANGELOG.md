@@ -2,6 +2,14 @@
 
 All notable changes to this project, tagged in git (`vX.Y.Z`).
 
+## [1.5.12] - 2026-12-31
+
+- **Tray regression fix**: the right click opens the settings menu again.
+  The gesture-merge refactor of the tray callback compared the callback
+  message (WM_TRAY, identical on every arm) instead of the button code
+  carried in lParam, so the menu flag was never raised and only the left
+  double-click reached the menu.
+
 ## [1.5.11] - 2026-12-31
 
 - **Seventh audit pass - 181 fixes** (28 rounds, each reviewed by four
