@@ -34,9 +34,10 @@
 
 - **ГПУ не нужна**: распознавание целиком на CPU. tinyasr — чистый Rust со
   своими SIMD-кернелами (AVX-512 VNNI / AVX2 / AVX на x86_64, NEON / dotprod
-  на ARM) и INT4-моделью. По памяти: приложение в простое держит ~200 MB
-  RAM (большинство — стек интерфейса egui/glow, не модель), первая запись
-  загружает tinyasr (+~40 MB) — рабочий режим ~240 MB.
+  на ARM) и INT4-моделью. По памяти: приложение в простое держит ~190 MB
+  RAM (модель загружается при старте; большинство — стек интерфейса
+  egui/glow), первая запись поднимает decoder-сессию (+~12 MB, пик ~200 MB)
+  — после остановки память возвращается к базовой.
 - **Скорость с запасом**: десятки× realtime — речь переводится в текст
   мгновенно даже на слабом железе.
 - ГПУ участвует только в отрисовке интерфейса (виджет, пузырь, меню) — на
@@ -70,7 +71,7 @@
 | Меню настроек | Правый клик по виджету |
 | Переместить виджет | Перетащить мышкой (позиция сохраняется) |
 | Консоль отладки | `Ctrl+Shift+D` |
-| Трей | ЛКМ — показать/скрыть виджет; двойной клик / ПКМ — меню |
+| Трей | ЛКМ (одиночный или двойной клик) — показать/скрыть виджет; ПКМ — меню настроек |
 | Закрыть меню | `Esc` или ✕ в шапке |
 | Свернуть в трей | Кнопка «Скрыть виджет» в меню |
 
@@ -207,9 +208,10 @@ folder — done.
 
 - **No GPU required**: recognition runs entirely on the CPU. tinyasr is pure
   Rust with its own SIMD kernels (AVX-512 VNNI / AVX2 / AVX on x86_64,
-  NEON / dotprod on ARM) and an INT4 model. Memory: the app idles at ~200 MB
-  of RAM (most of it the egui/glow UI stack, not the model); the first
-  recording loads tinyasr (+~40 MB) — ~240 MB in regular use.
+  NEON / dotprod on ARM) and an INT4 model. Memory: the app idles at ~190 MB
+  of RAM (the model loads at startup; most of it the egui/glow UI stack);
+  the first recording spins up the decoder session (+~12 MB, ~200 MB peak)
+  — the memory returns to baseline after it stops.
 - **Speed to spare**: dozens× realtime — speech turns into text instantly
   even on weak hardware.
 - The GPU only draws the UI (widget, bubble, menu) — it does not affect
@@ -243,7 +245,7 @@ language packs out of the box.
 | Settings menu | Right-click the widget |
 | Move the widget | Drag it with the mouse (position is saved) |
 | Debug console | `Ctrl+Shift+D` |
-| Tray | Left-click — show/hide the widget; double-click / right-click — menu |
+| Tray | Left-click (single or double) — show/hide the widget; right-click — settings menu |
 | Close the menu | `Esc` or ✕ in the header |
 | Collapse to tray | «Hide widget» button in the menu |
 
