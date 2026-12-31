@@ -1070,10 +1070,15 @@ unsafe extern "system" fn tray_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 TRAY_MENU.store(true, std::sync::atomic::Ordering::Relaxed);
             }
             // The right click opens the menu; cancel a pending single-click
-            // toggle, or one gesture would fire both actions.
-            WM_RBUTTONUP => {
+            // toggle, or one gesture would fire both actions. The DOWN arm
+            // matters too: a right press held longer than the double-click
+            // window would let the pump confirm the pending toggle BEFORE
+            // the UP (and the menu) fired, giving one gesture both actions.
+            WM_RBUTTONDOWN | WM_RBUTTONUP => {
                 TRAY_PEND_AT.store(0, std::sync::atomic::Ordering::Relaxed);
-                TRAY_MENU.store(true, std::sync::atomic::Ordering::Relaxed);
+                if msg == WM_RBUTTONUP {
+                    TRAY_MENU.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
             }
             _ => {}
         }

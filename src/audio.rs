@@ -179,6 +179,12 @@ pub fn open_mic() {
     }
     eprintln!("candidates: {:?} (default {})", t_def.elapsed(), candidates.len());
     let mut last_err = String::new();
+    // True once a failed play put the previous stream back: the degraded
+    // branch below must NOT clear it then — the old stream may still be
+    // alive and feeding audio (a DeviceBusy-era reopen), and dropping it
+    // would cut the sound for the whole retry window plus log a spurious
+    // mic_none.
+    let mut restored = false;
     for device in candidates {
         let name = device
             .description()
@@ -265,6 +271,9 @@ pub fn open_mic() {
                 }
                 Err(e) => {
                     a.stream = prev;
+                    // Remember the old stream survived: the degraded
+                    // branch must not clear it (see below).
+                    restored = a.stream.is_some();
                     last_err = format!("{name}: play failed: {e}");
                 }
             }
@@ -281,8 +290,15 @@ pub fn open_mic() {
     // retry gate dark forever (a one-shot StreamInvalidated is already
     // spent) and the audio silent until the next event. None re-arms the
     // 1 s retry loop; the next pass re-walks the candidate list.
-    a.stream = None;
-    if !MIC_NONE_LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
-        log_line(&crate::i18n::fill(u.mic_none, &[&last_err]));
+    // Exception: a play-fail put the old stream back (restored) — it may
+    // still be alive and feeding audio (a DeviceBusy-era reopen), so
+    // dropping it would cut the sound for the whole retry window and log
+    // a spurious mic_none. The no-stream retry gate is dark only when
+    // there is genuinely no stream to keep.
+    if !restored {
+        a.stream = None;
+        if !MIC_NONE_LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            log_line(&crate::i18n::fill(u.mic_none, &[&last_err]));
+        }
     }
 }

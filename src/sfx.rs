@@ -56,7 +56,7 @@ impl Sfx {
         // The range carries no sample rate, so reuse the default one
         // when it fits the F32 range, else the range's own minimum.
         let def = device.default_output_config().ok();
-        let cfg = device
+        let f32cfg = device
             .supported_output_configs()
             .ok()
             .and_then(|mut v| {
@@ -71,13 +71,24 @@ impl Sfx {
                             .or_else(|| range.try_with_sample_rate(range.min_sample_rate()))
                     })
             })
-            .map(|c| c.config())
-            .or_else(|| def.map(|c| c.config()));
-        let cfg = cfg?;
+            .map(|c| c.config());
+        // Try each candidate in order: a driver that lists an F32 range
+        // but rejects it at build time (DeviceBusy-era init glitch) would
+        // otherwise mute the app for its whole life on the first failure.
+        let mut candidates: Vec<cpal::StreamConfig> = Vec::new();
+        if let Some(c) = f32cfg {
+            candidates.push(c);
+        }
+        if let Some(c) = def.map(|c| c.config())
+            && !candidates.contains(&c)
+        {
+            candidates.push(c);
+        }
         let queue: Arc<Mutex<VecDeque<f32>>> = Arc::new(Mutex::new(VecDeque::new()));
-        let q = queue.clone();
-        let stream = device
-            .build_output_stream(
+        let mut built: Option<(cpal::Stream, cpal::StreamConfig)> = None;
+        for cfg in candidates {
+            let q = queue.clone();
+            let stream = device.build_output_stream(
                 cfg,
                 move |data: &mut [f32], _| {
                     // Poison-tolerant: the queue is plain audio data, a
@@ -89,9 +100,19 @@ impl Sfx {
                 },
                 Box::new(|err| eprintln!("sfx stream error: {err}")),
                 None,
-            )
-            .ok()?;
-        stream.play().ok()?;
+            );
+            match stream {
+                Ok(s) => match s.play() {
+                    Ok(()) => {
+                        built = Some((s, cfg));
+                        break;
+                    }
+                    Err(e) => eprintln!("sfx play failed: {e}"),
+                },
+                Err(e) => eprintln!("sfx build failed: {e}"),
+            }
+        }
+        let (stream, cfg) = built?;
         Some(Sfx {
             queue,
             sr: cfg.sample_rate,

@@ -229,7 +229,7 @@ pub fn check(applied: &str) -> Check {
 
 /// Run a check on a worker thread. A newer tag goes to the UI (toast +
 /// green badge); a failed check logs the error itself, so the worker never
-/// stays silent. Up-to-date is silent by design.
+/// stays silent — the up-to-date case logs its own line for the same reason.
 pub fn spawn_check(lang: String, applied: String) {
     let tx = UPDATE_TX.lock().unwrap_or_else(|e| e.into_inner()).clone();
     std::thread::spawn(move || {
