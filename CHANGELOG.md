@@ -2,6 +2,12 @@
 
 All notable changes to this project, tagged in git (`vX.Y.Z`).
 
+## [1.5.15] - 2026-12-31
+
+- **Tray left double-click toggles the widget**: the pair now fires exactly
+  one show/hide toggle, like a single click. The settings menu stays the
+  right click's.
+
 ## [1.5.14] - 2026-12-31
 
 - **Fresh launch, always**: a session that ended collapsed in the tray no
