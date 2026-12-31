@@ -35,8 +35,7 @@ All notable changes to this project, tagged in git (`vX.Y.Z`).
 
 ## [1.5.11] - 2026-12-31
 
-- **Seventh audit pass - 181 fixes** (28 rounds, each reviewed by four
-  parallel readers; the last two rounds came back empty):
+- **181 fixes**:
   - tray: the icon survives explorer restarts (TaskbarCreated), icon and
     NIM_ADD retries burn budgets only against a real window, the exit path
     gates every re-add site against a ghost icon, and a second click no
@@ -69,7 +68,7 @@ All notable changes to this project, tagged in git (`vX.Y.Z`).
 
 ## [1.5.10] - 2026-12-31
 
-- **Sixth audit pass - 16 fixes**:
+- **16 fixes**:
   - tray: the first single click after a double-click could be swallowed
     when the second click's release never arrived; the pending-toggle
     flag and its timestamp are now one atomic instead of a racy pair;
@@ -95,7 +94,7 @@ All notable changes to this project, tagged in git (`vX.Y.Z`).
 
 ## [1.5.9] - 2026-12-31
 
-- **Fifth audit pass — 35 fixes**:
+- **35 fixes**:
   - voice activation: a push-to-talk hold that was still running when
     voice mode got switched on now ends on key release instead of
     stretching to the recording cap;
@@ -135,7 +134,7 @@ All notable changes to this project, tagged in git (`vX.Y.Z`).
 
 ## [1.5.7] - 2026-12-31
 
-- **Minor bug fixes** (fourth audit pass):
+- **26 fixes**:
   - voice activation: the chunks left in the channel when the hold
     threshold fires now feed the new recording instead of being drained
     into the pre-roll; starting a hotkey capture finishes an in-flight
@@ -209,7 +208,7 @@ All notable changes to this project, tagged in git (`vX.Y.Z`).
 
 ## [1.5.4] - 2026-12-31
 
-- **Minor bug fixes** (third audit pass):
+- **10 fixes**:
   - push-to-talk no longer ends on a mid-hold pause: recognized words
     pushed the autostop silence deadline even while the key was held;
   - a legacy saved pause of 7 s (old preset) is adopted into the custom
@@ -238,7 +237,7 @@ All notable changes to this project, tagged in git (`vX.Y.Z`).
 - **Pause presets**: the autostop silence choices are now 2 / 5 / 10 s
   (a faster 2 s option for snappy dictation); the custom 1-60 s slider is
   unchanged.
-- **Minor bug fixes** (full-code audit):
+- **4 fixes**:
   - the mic level ring now decays when the audio device starves instead of
     freezing at the last loud value, so the silence timer always arms;
   - the mic sensitivity slider persists to the ini once on release instead
@@ -256,7 +255,7 @@ All notable changes to this project, tagged in git (`vX.Y.Z`).
 
 ## [1.5.1] - 2026-12-30
 
-- **Minor bug fixes** (second audit pass):
+- **4 fixes**:
   - the update toast now hides itself with a viewport command on every
     yield path (status window, welcome bubble, 20 s deadline) instead of
     freezing its last frame on screen;
@@ -427,7 +426,7 @@ First stable release. Everything since 0.1.0, condensed:
   folder `%APPDATA%\EasyVoice2Text` with a one-shot migration from `voice2text`.
 - Tray contract: collapse to the tray closes the settings menu fully; restoring
   from the tray brings back the widget only (right-click reopens the menu).
-- Review fixes: 2 bugs + 8 risks resolved (orphaned-menu guard, style-cache
+- 10 fixes: 2 bugs + 8 risks resolved (orphaned-menu guard, style-cache
   reset on menu close, watcher-thread sync, and others).
 - Menu header: «EasyVoice2Text By Dozdik vX.Y.Z»; version footer in the menu.
 - Versioning process: bump `Cargo.toml` → CHANGELOG entry → commit →
