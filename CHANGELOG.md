@@ -2,6 +2,40 @@
 
 All notable changes to this project, tagged in git (`vX.Y.Z`).
 
+## [1.5.11] - 2026-12-31
+
+- **Seventh audit pass - 181 fixes** (28 rounds, each reviewed by four
+  parallel readers; the last two rounds came back empty):
+  - tray: the icon survives explorer restarts (TaskbarCreated), icon and
+    NIM_ADD retries burn budgets only against a real window, the exit path
+    gates every re-add site against a ghost icon, and a second click no
+    longer restarts the open menu's slide-in;
+  - gestures: the drag machine re-arms on any press edge, a right click is
+    a gesture too, drag_moved/menu_absorb die with their gesture, the grab
+    handoff snaps to the persisted resting spot, and a click before the
+    hint becomes eligible no longer burns it;
+  - visibility: console restore follows the full invariant
+    (overlay && log) on every path, toasts and bubbles no longer re-show
+    over a hidden root, and hidden-root repaint gates stop the 16 ms poll
+    from running in the tray;
+  - mixed DPI: birth-space placement converts once, on the creation frame
+    only, and rest_pos/bubble anchors go through the real per-window
+    scale;
+  - mic/audio: a failed reopen clears the stale stream so the retry loop
+    re-arms, the degraded branch keeps a restored stream, and the sfx
+    stream tries every config candidate with a logged failure instead of
+    muting on the first;
+  - update: applied_tag persists what was actually downloaded, the
+    download cache resets per update, stale temp trees are swept without
+    touching a live competitor, and a tag found mid-update still reaches
+    the badge;
+  - ini: booleans are case-insensitive with last-valid-wins, off-preset
+    grace persists its derived segment, and the save is atomic with a
+    per-pid temp file;
+  - plus: paste off the UI thread, relaunch via env vars, JSON escapes
+    decoded properly, version tags stripped of suffixes and build
+    metadata, and error-log caps on the icon/tray paths.
+
 ## [1.5.10] - 2026-12-31
 
 - **Sixth audit pass - 16 fixes**:
