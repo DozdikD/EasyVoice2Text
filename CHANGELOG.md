@@ -2,6 +2,12 @@
 
 All notable changes to this project, tagged in git (`vX.Y.Z`).
 
+## [1.5.19] - 2026-12-31
+
+- **Housekeeping**: a full re-read of every source file found no new
+  bugs - no code changes. Includes the Cargo.lock version bump missed
+  by the v1.5.18 release commit.
+
 ## [1.5.18] - 2026-12-31
 
 - **9 fixes**:
