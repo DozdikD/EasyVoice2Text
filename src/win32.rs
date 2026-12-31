@@ -1067,12 +1067,15 @@ unsafe extern "system" fn tray_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 }
             }
             WM_LBUTTONDBLCLK => {
-                // Silent: the right click owns the settings menu now, and a
-                // toggle here would fight the single-click toggle. The pair
-                // only cancels the pending single-click toggle and consumes
-                // the second UP, so a double-click fires nothing at all.
+                // Same action as the single click: the pair toggles the
+                // widget once, exactly like a lone click. The pending
+                // single-click toggle is cancelled (the pump would
+                // otherwise confirm it after the double-click window and
+                // the pair would toggle twice), and the second UP is
+                // consumed so it does not arm another toggle.
                 TRAY_DBL_CONSUME.store(true, std::sync::atomic::Ordering::Relaxed);
                 TRAY_PEND_AT.store(0, std::sync::atomic::Ordering::Relaxed);
+                TRAY_TOGGLE.store(true, std::sync::atomic::Ordering::Relaxed);
             }
             // The right click opens the menu; cancel a pending single-click
             // toggle, or one gesture would fire both actions. The DOWN arm
