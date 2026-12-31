@@ -46,13 +46,10 @@ static STREAM_ERR: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool
 /// candidate list, so the retry is rate-limited to once a second.
 static LAST_REOPEN_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-/// Consume the stream-error flag with the 1 s rate limit (see
-/// LAST_REOPEN_MS). The UI thread polls this in logic() and calls
-/// [`open_mic`] when it returns true.
-pub fn take_stream_err() -> bool {
-    if !STREAM_ERR.swap(false, std::sync::atomic::Ordering::Relaxed) {
-        return false;
-    }
+/// True when a rate-limited reopen may fire: at most once per second
+/// (see LAST_REOPEN_MS). Consumes the slot. logic() uses this both for
+/// the stream-error flag and for the no-stream (degraded-start) retry.
+pub fn reopen_due() -> bool {
     let now = std::time::UNIX_EPOCH
         .elapsed()
         .map(|t| t.as_millis() as u64)
@@ -62,6 +59,24 @@ pub fn take_stream_err() -> bool {
         return false;
     }
     LAST_REOPEN_MS.store(now, std::sync::atomic::Ordering::Relaxed);
+    true
+}
+
+/// Consume the stream-error flag under the 1 s rate limit. The UI thread
+/// polls this in logic() and calls [`open_mic`] when it returns true.
+pub fn take_stream_err() -> bool {
+    if !STREAM_ERR.load(std::sync::atomic::Ordering::Relaxed) {
+        return false;
+    }
+    if !reopen_due() {
+        // Rate-limited: keep the flag set so the event still triggers a
+        // reopen on a later frame — only a ONE-SHOT error
+        // (StreamInvalidated on a default-device move) would otherwise
+        // be lost and leave the stream dead until the user pokes the
+        // menu.
+        return false;
+    }
+    STREAM_ERR.store(false, std::sync::atomic::Ordering::Relaxed);
     true
 }
 

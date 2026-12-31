@@ -176,15 +176,28 @@ pub fn draw_bubble(a: &mut App, ctx: &Context) {
         (wr.max.y + 10.0).min((sr.max.y - h - 8.0).max(sr.min.y + 8.0))
     };
     let x = (wr.center().x - W / 2.0).clamp(sr.min.x + 8.0, (sr.max.x - W - 8.0).max(sr.min.x + 8.0));
-    // Birth-space conversion (shared::to_birth_*): the fresh window's
-    // position/size are applied with the primary monitor's scale, not the
-    // widget's — no-op on equal scales. The bubble window is destroyed and
-    // recreated across status/collapse cycles, so this runs on every
-    // creation frame, not just the first.
+    // Birth-space conversion (shared::to_birth_*) applies ONLY on the frame
+    // that creates the window: egui-winit uses the birth window's scale there,
+    // but afterwards the viewport exists and OuterPosition/InnerSize commands
+    // scale with ITS own pixels_per_point — converting again would double
+    // the factor under mixed DPI. The window is destroyed and recreated
+    // across status/collapse cycles, so the guard is per-frame, not a
+    // one-shot latch. (x, y) above are in the bubble viewport's point space
+    // either way — on the creation frame ppp_of falls back to root, which is
+    // exactly the birth scale.
+    let exists = crate::win32::glass_window_exists(BUBBLE_TITLE);
     let builder = ViewportBuilder::default()
         .with_title(BUBBLE_TITLE)
-        .with_position(to_birth_pt(ctx, Pos2::new(x, y)))
-        .with_inner_size(to_birth_sz(ctx, Vec2::new(W, h)))
+        .with_position(if exists {
+            Pos2::new(x, y)
+        } else {
+            to_birth_pt(ctx, Pos2::new(x, y))
+        })
+        .with_inner_size(if exists {
+            Vec2::new(W, h)
+        } else {
+            to_birth_sz(ctx, Vec2::new(W, h))
+        })
         .with_resizable(false)
         .with_decorations(false)
         .with_transparent(true)

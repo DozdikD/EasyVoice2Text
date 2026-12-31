@@ -57,21 +57,29 @@ pub fn draw_menu(a: &mut App, ctx: &Context) {
     let y = (wr.center().y - a.menu_h / 2.0)
         .clamp(sr.min.y + 8.0, (sr.max.y - a.menu_h - 8.0).max(sr.min.y + 8.0));
     let pos = Pos2::new(x, y);
-    // Birth-space conversion (shared::to_birth_*): the fresh window's
-    // position/size are applied with the primary monitor's scale, not the
-    // widget's — no-op on equal scales. The pos above is already in the
-    // menu viewport's space (k-converted from the widget rect); on the
-    // creation frame that space IS the root space (ppp_of fallback), so
-    // the birth conversion composes correctly.
+    // Birth-space conversion (shared::to_birth_*) ONLY on the creation
+    // frame: egui-winit applies a fresh window's position/size with the
+    // primary monitor's scale. After the window exists, OuterPosition and
+    // the size-to-fit InnerSize command scale with the menu viewport's own
+    // ppp — converting menu_h (measured in that space) again would double
+    // the factor under mixed DPI. Pos above is already in the menu
+    // viewport's space (k-converted from the widget rect); on the creation
+    // frame that space IS the root space (ppp_of fallback), so the birth
+    // conversion composes correctly.
+    let exists = crate::win32::glass_window_exists(MENU_TITLE);
     let mut builder = ViewportBuilder::default()
         .with_title(MENU_TITLE)
-        .with_inner_size(to_birth_sz(ctx, Vec2::new(MENU_WIDTH, a.menu_h)))
+        .with_inner_size(if exists {
+            Vec2::new(MENU_WIDTH, a.menu_h)
+        } else {
+            to_birth_sz(ctx, Vec2::new(MENU_WIDTH, a.menu_h))
+        })
         .with_resizable(false)
         .with_decorations(false)
         .with_transparent(true)
         .with_always_on_top()
         .with_taskbar(false);
-    if !crate::win32::glass_window_exists(MENU_TITLE) {
+    if !exists {
         builder = builder.with_position(to_birth_pt(ctx, pos));
     }
 
@@ -862,6 +870,14 @@ fn menu_body(a: &mut App, ui: &mut egui::Ui, ctx: &Context, close: &mut bool) {
         if !hide && !was_visible {
             a.spawn_at = Some(std::time::Instant::now());
             a.spawn_arm = 0;
+            // Drop a collapse that was mid-slide (tray-hide → right-click
+            // → "Show mic" within the 350 ms window): otherwise the
+            // completion branch fires after the spawn finishes and the
+            // fresh disc immediately slides back down and hides itself,
+            // plus vis_synced reads true while the window is gone. The
+            // other show-restore paths in app.rs clear these too.
+            a.collapse_at = None;
+            a.collapse_base = None;
         }
     }
     if menu_button(ui, u.quit) {

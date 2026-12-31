@@ -1355,8 +1355,12 @@ impl eframe::App for VoiceApp {
         // Stream error (device unplugged, default device moved): reopen on
         // the saved or the new default device. Rate-limited inside
         // take_stream_err; open_mic borrows the app through the global
-        // accessor, so calling it mid-logic is safe.
-        if crate::audio::take_stream_err() {
+        // accessor, so calling it mid-logic is safe. A degraded start
+        // (every candidate failed at launch → no stream → no error
+        // callbacks ever fire) retries the whole list under the same 1 s
+        // gate, so a headset plugged in after startup is still picked up.
+        let no_stream = self.app.stream.is_none();
+        if crate::audio::take_stream_err() || (no_stream && crate::audio::reopen_due()) {
             crate::audio::open_mic();
         }
 
@@ -1588,6 +1592,13 @@ impl eframe::App for VoiceApp {
             // Idle or capture: drop audio — unless voice activation listens.
             let listening =
                 self.app.settings.voice_mode && self.app.mode() != Mode::Capture;
+            if !listening {
+                // A ring kept from a previous listening period would
+                // prepend minutes-old audio to a manual start (capture
+                // mode, voice_mode off): clear it so the recording only
+                // ever gets current audio.
+                self.app.preroll.clear();
+            }
             while let Ok(chunk) = self.app.audio_rx.try_recv() {
                 if !listening {
                     continue;

@@ -157,8 +157,13 @@ impl Settings {
         if let Some(dir) = p.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
-        if std::fs::rename(&old, p).is_err() {
-            let _ = std::fs::copy(&old, p);
+        if std::fs::rename(&old, p).is_err()
+            && std::fs::copy(&old, p).is_ok()
+        {
+            // Copy-path fallback: remove the old file so it stops
+            // shadowing the new one (a second copy attempt would
+            // otherwise never run — p.exists() short-circuits above).
+            let _ = std::fs::remove_file(&old);
         }
     }
 

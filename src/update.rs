@@ -90,31 +90,17 @@ fn ver(s: &str) -> Option<(u32, u32, u32)> {
     Some((a, b, c))
 }
 
-/// Value of the first `"key": "..."` string in the release JSON.
-/// String-aware: the key (or an earlier value) containing the literal
-/// `"key":` inside another string must not shadow the real field — a
-/// naive `find` would return the first occurrence anywhere, even inside
-/// an asset name like `EasyVoice2Text-"size":v1.2.zip`.
+/// Value of the first `"key": "..."` string in the release JSON. Correct
+/// without string tracking because JSON escapes inner quotes: an asset
+/// name like `EasyVoice2Text-\"size\":v1.2.zip` never contains the raw
+/// `"size":` substring, so a plain scan can't be shadowed by earlier
+/// strings.
 fn json_str(body: &str, key: &str) -> Option<String> {
     let bytes = body.as_bytes();
     let kb = key.as_bytes();
     let mut i = 0;
-    let mut in_str = false;
-    let mut esc = false;
     while i + kb.len() <= bytes.len() {
-        let c = bytes[i];
-        if in_str {
-            if esc {
-                esc = false;
-            } else if c == b'\\' {
-                esc = true;
-            } else if c == b'"' {
-                in_str = false;
-            }
-            i += 1;
-            continue;
-        }
-        if c == b'"' && body[i..].starts_with(key) {
+        if bytes[i] == b'"' && body[i..].starts_with(key) {
             // The key literal (quotes + colon) just matched: read the
             // string value that follows it.
             let mut j = i + kb.len();

@@ -377,14 +377,28 @@ pub fn lang_name(code: &str) -> &'static str {
 
 /// Fill a stored `{}` template with the arguments in order. `format!`
 /// itself demands a literal template, so the tables keep the placeholders
-/// and this stitches them together at the call site.
+/// and this stitches them together at the call site. Leftover template
+/// pieces after the last argument are kept too (a missing-arg call loses
+/// the tail otherwise).
 pub fn fill(tpl: &str, args: &[&dyn std::fmt::Display]) -> String {
     let mut out = String::with_capacity(tpl.len() + 16 * args.len());
     let mut it = tpl.split("{}");
     out.push_str(it.next().unwrap_or(""));
     for a in args {
         out.push_str(&a.to_string());
-        out.push_str(it.next().unwrap_or(""));
+        match it.next() {
+            Some(s) => out.push_str(s),
+            // Fewer placeholders than args: the iterator is done;
+            // nothing left to stitch.
+            None => break,
+        }
+    }
+    // Fewer args than placeholders (none today, but keep the tail
+    // visible): each remaining slot renders as the literal "{}" plus
+    // its literal text instead of being silently dropped.
+    for s in it {
+        out.push_str("{}");
+        out.push_str(s);
     }
     out
 }

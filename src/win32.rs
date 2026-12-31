@@ -1234,8 +1234,12 @@ pub unsafe fn make_mic_icon() -> usize {
     if icon.is_null()
         && ICON_ERR_LOGS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 3
     {
+        // Capture BEFORE hook_lang(): its Mutex lock can overwrite the
+        // last-error with a wait code, so the log would name the mutex
+        // contention instead of the CreateIconIndirect failure.
+        let err = unsafe { GetLastError() };
         let u = crate::i18n::ui(&hook_lang());
-        crate::app::log_line(&crate::i18n::fill(u.icon_err, &[&unsafe { GetLastError() }]));
+        crate::app::log_line(&crate::i18n::fill(u.icon_err, &[&err]));
     }
     // CreateIconIndirect copies both bitmaps: release the DIB sections and
     // the screen DC so neither leaks across the two call sites.
@@ -1267,8 +1271,10 @@ fn tray_err() {
     if TRAY_ERR_LOGS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) >= 3 {
         return;
     }
+    // Capture before hook_lang(): see the icon_err comment above.
+    let err = unsafe { GetLastError() };
     let u = crate::i18n::ui(&hook_lang());
-    crate::app::log_line(&crate::i18n::fill(u.tray_err, &[&unsafe { GetLastError() }]));
+    crate::app::log_line(&crate::i18n::fill(u.tray_err, &[&err]));
 }
 
 /// Message-only window owning the tray icon. It lives on the hook thread,
@@ -1395,10 +1401,10 @@ static TASKBAR_CREATED: std::sync::atomic::AtomicU32 = std::sync::atomic::Atomic
 /// entry would otherwise stay blank all session.
 static TRAY_ICON_OK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// Attempts left in the tray-icon retry above: each failure doubles the
-/// backoff (40 → 80 → … → 640 pump ticks ≈ 0.2–3.2 s apart, six tries
-/// over ≈6.4 s), so a permanent failure (headless session, exhausted
-/// desktop heap) stops retrying instead of spamming the icon-error log
-/// forever.
+/// backoff (40 → 80 → 160 → 320 → 640 → 640 pump ticks, clamped at the
+/// 640-tick ceiling ≈ 0.2–3.2 s apart), so a permanent failure (headless
+/// session, exhausted desktop heap) stops retrying instead of spamming
+/// the icon-error log forever.
 static TRAY_ICON_TRIES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 /// Remove the tray icon on app exit so no ghost icon lingers in the
