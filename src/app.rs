@@ -12,7 +12,9 @@ use global_hotkey::hotkey::{HotKey, Modifiers};
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 use tinyasr::{Event, Models, Session, Word};
 use windows_sys::Win32::Foundation::HWND;
-use windows_sys::Win32::UI::WindowsAndMessaging::{SendMessageW, ICON_BIG, ICON_SMALL, WM_SETICON};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    IsWindow, SendMessageW, ICON_BIG, ICON_SMALL, WM_SETICON,
+};
 
 use crate::asr::words_to_text;
 use crate::settings::{Settings, GRACE_CHOICES_MS};
@@ -1089,6 +1091,17 @@ impl eframe::App for VoiceApp {
         }
         // Give the native window our mic icon (taskbar / alt-tab) once the
         // widget window exists.
+        // Re-validate the cached hwnd first: winit could re-create the
+        // widget window (a new HWND value), and the icon must follow it —
+        // a stale latched flag would leave the new window with the winit
+        // default forever. IsWindow on a dead handle is cheap.
+        if self.app.win_icon_set
+            && self.app.widget_hwnd != 0
+            && unsafe { IsWindow(self.app.widget_hwnd as HWND) } == 0
+        {
+            self.app.widget_hwnd = 0;
+            self.app.win_icon_set = false;
+        }
         if !self.app.win_icon_set {
             if self.app.widget_hwnd == 0 {
                 self.app.widget_hwnd = find_window(WIDGET_TITLE);

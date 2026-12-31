@@ -430,9 +430,13 @@ fn subclass_glass_window(h: HWND) {
     // A zero return means the set FAILED and the wndproc is untouched:
     // storing null as the "original" would make the subclass proc fall
     // through to DefWindowProc on every message, silently dropping winit's
-    // handling (and the NCCALCSIZE fix) instead.
+    // handling (and the NCCALCSIZE fix) instead. Drop any stale entry for
+    // this key too: a recycled HWND value can carry a previous window's
+    // "original" that the failed set would otherwise leave chained.
     if orig != 0 {
         map.insert(key, unsafe { std::mem::transmute::<isize, WNDPROC>(orig) });
+    } else {
+        map.remove(&key);
     }
     drop(guard);
     frame_changed(key);
