@@ -544,13 +544,17 @@ pub fn draw_widget(a: &mut App, ctx: &Context, ui: &mut egui::Ui) {
     if response.is_pointer_button_down_on() {
         // Any press starts a fresh gesture: a stale drag flag from the
         // previous one must not swallow this click (right-click menu).
-        // Re-arm on the press EDGE, not on drag_prev.is_none(): a release
-        // frame can be skipped entirely (root hidden mid-gesture —
-        // collapse hid the window while the button was still down), so
-        // drag_prev stays stale and the old gesture's flags would poison
-        // the new one (dead drag detection, a swallowed click).
+        // Re-arm on the press EDGE of ANY button, not on
+        // drag_prev.is_none(): a release frame can be skipped entirely
+        // (root hidden mid-gesture — collapse hid the window while the
+        // button was still down), so drag_prev stays stale and the old
+        // gesture's flags would poison the new one (dead drag detection,
+        // a swallowed click). The secondary button counts too: a right
+        // click as the FIRST frame after such a restore must still open
+        // the menu (drag_moved would otherwise suppress it).
         let press_edge = ctx.input(|i| {
             i.pointer.button_pressed(egui::PointerButton::Primary)
+                || i.pointer.button_pressed(egui::PointerButton::Secondary)
         }) || a.drag_prev.is_none();
         if press_edge {
             a.drag_moved = false;

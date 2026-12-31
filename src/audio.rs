@@ -292,13 +292,17 @@ pub fn open_mic() {
     // 1 s retry loop; the next pass re-walks the candidate list.
     // Exception: a play-fail put the old stream back (restored) — it may
     // still be alive and feeding audio (a DeviceBusy-era reopen), so
-    // dropping it would cut the sound for the whole retry window and log
-    // a spurious mic_none. The no-stream retry gate is dark only when
-    // there is genuinely no stream to keep.
+    // dropping it would cut the sound for the whole retry window.
     if !restored {
         a.stream = None;
-        if !MIC_NONE_LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
-            log_line(&crate::i18n::fill(u.mic_none, &[&last_err]));
-        }
+    }
+    // The log line runs on BOTH paths, on the ok→fail transition only:
+    // with a restored stream the requested device still failed, and an
+    // explicit menu pick would otherwise look applied (settings.mic and
+    // the combo show the new name) while the audio keeps running on the
+    // old device — nothing else surfaces that, the no-stream retry gate
+    // being dark because a stream exists.
+    if !MIC_NONE_LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        log_line(&crate::i18n::fill(u.mic_none, &[&last_err]));
     }
 }

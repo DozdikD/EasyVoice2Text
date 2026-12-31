@@ -1094,17 +1094,23 @@ impl eframe::App for VoiceApp {
                 self.app.widget_hwnd = find_window(WIDGET_TITLE);
             }
             if self.app.widget_hwnd != 0 {
-                self.app.win_icon_set = true;
-                // Shared with the tray icon (created once, destroyed on exit).
+                // Shared with the tray icon (created once, destroyed on
+                // exit). Latch only on a NON-EMPTY icon: a transient
+                // DIB/DC failure returning 0 would otherwise bake the
+                // winit default icon into the taskbar for good, while
+                // the tray has its own retry for exactly this case.
                 let icon = crate::win32::mic_icon() as isize;
-                unsafe {
-                    SendMessageW(
-                        self.app.widget_hwnd as HWND,
-                        WM_SETICON,
-                        ICON_SMALL as _,
-                        icon,
-                    );
-                    SendMessageW(self.app.widget_hwnd as HWND, WM_SETICON, ICON_BIG as _, icon);
+                if icon != 0 {
+                    self.app.win_icon_set = true;
+                    unsafe {
+                        SendMessageW(
+                            self.app.widget_hwnd as HWND,
+                            WM_SETICON,
+                            ICON_SMALL as _,
+                            icon,
+                        );
+                        SendMessageW(self.app.widget_hwnd as HWND, WM_SETICON, ICON_BIG as _, icon);
+                    }
                 }
             }
         }
