@@ -128,11 +128,27 @@ fn halo_mesh(center: Pos2, radius: f32, glow: [u8; 3], al_max: f32) -> Mesh {
 /// the live window rect. Using the saved spot (instead of the live rect)
 /// keeps the spawn/collapse geometry correct even when an animation is
 /// interrupted mid-slide.
-fn rest_pos(a: &App) -> Option<egui::Pos2> {
+///
+/// Mixed DPI: the saved spot lives in the point space of the monitor where
+/// it was dragged (`overlay_ppp` records that scale). Convert through
+/// physical pixels into the CURRENT root's space — the same conversion the
+/// startup placement does in app.rs — or the spawn/collapse/grab anchors
+/// land at the wrong offset when the widget's monitor scale changed.
+fn rest_pos(a: &App, ctx: &Context) -> Option<egui::Pos2> {
     let (Some(x), Some(y)) = (a.settings.overlay_x, a.settings.overlay_y) else {
         return None;
     };
-    Some(egui::pos2(x as f32, y as f32))
+    let mut cx = x as f32;
+    let mut cy = y as f32;
+    if let Some(saved_ppp) = a.settings.overlay_ppp {
+        let now_ppp = ctx.viewport(|v| v.input.pixels_per_point).max(0.01);
+        if (saved_ppp - now_ppp).abs() > 0.01 {
+            let k = saved_ppp / now_ppp;
+            cx *= k;
+            cy *= k;
+        }
+    }
+    Some(egui::pos2(cx, cy))
 }
 
 pub fn draw_widget(a: &mut App, ctx: &Context, ui: &mut egui::Ui) {
@@ -157,7 +173,7 @@ pub fn draw_widget(a: &mut App, ctx: &Context, ui: &mut egui::Ui) {
         // fall back to the persisted resting spot so the grab still snaps
         // the window home instead of leaving a mid-slide offset that the
         // release then persists as the new resting spot.
-        let base = a.spawn_base.or_else(|| rest_pos(a));
+        let base = a.spawn_base.or_else(|| rest_pos(a, ctx));
         if let Some(base) = base {
             ctx.send_viewport_cmd(ViewportCommand::OuterPosition(base));
             // The snap to the resting spot would read as window travel and
@@ -169,6 +185,7 @@ pub fn draw_widget(a: &mut App, ctx: &Context, ui: &mut egui::Ui) {
             a.drag_prev = Some(base);
             a.drag_start = Some(base);
             a.drag_moved = false;
+            a.drag_collapse = false;
             a.menu_absorb = false;
         }
         a.spawn_at = None;
@@ -188,7 +205,7 @@ pub fn draw_widget(a: &mut App, ctx: &Context, ui: &mut egui::Ui) {
             // real spot.
             if let Some(outer) = ctx.input(|i| i.viewport().outer_rect) {
                 if a.spawn_base.is_none() {
-                    match rest_pos(a) {
+                    match rest_pos(a, ctx) {
                         Some(p) => a.spawn_base = Some(p),
                         None => {
                             if a.spawn_arm > 0 {
@@ -231,7 +248,7 @@ pub fn draw_widget(a: &mut App, ctx: &Context, ui: &mut egui::Ui) {
                 let k = (t0.elapsed().as_secs_f32() / 0.35).clamp(0.0, 1.0);
                 let s = k * k * (3.0 - 2.0 * k); // smoothstep, same as the fade
                 if a.collapse_base.is_none() {
-                    match rest_pos(a) {
+                    match rest_pos(a, ctx) {
                         Some(p) => a.collapse_base = Some(p),
                         None => {
                             if let Some(outer) = ctx.input(|i| i.viewport().outer_rect) {
@@ -510,7 +527,15 @@ pub fn draw_widget(a: &mut App, ctx: &Context, ui: &mut egui::Ui) {
     if response.is_pointer_button_down_on() {
         // Any press starts a fresh gesture: a stale drag flag from the
         // previous one must not swallow this click (right-click menu).
-        if a.drag_prev.is_none() {
+        // Re-arm on the press EDGE, not on drag_prev.is_none(): a release
+        // frame can be skipped entirely (root hidden mid-gesture —
+        // collapse hid the window while the button was still down), so
+        // drag_prev stays stale and the old gesture's flags would poison
+        // the new one (dead drag detection, a swallowed click).
+        let press_edge = ctx.input(|i| {
+            i.pointer.button_pressed(egui::PointerButton::Primary)
+        }) || a.drag_prev.is_none();
+        if press_edge {
             a.drag_moved = false;
             a.menu_absorb = false;
         }
@@ -544,7 +569,7 @@ pub fn draw_widget(a: &mut App, ctx: &Context, ui: &mut egui::Ui) {
                 // per-frame threshold below misses SLOW drags (every step
                 // under it), and the release compares the TOTAL travel
                 // against this origin instead.
-                if a.drag_prev.is_none() {
+                if press_edge {
                     a.drag_start = Some(r.min);
                     // A gesture that begins while the collapse slide runs
                     // travels with the ANIMATION, not the user: remember it

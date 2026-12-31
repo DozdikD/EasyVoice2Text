@@ -1366,6 +1366,15 @@ unsafe fn tray_notify_add(h: HWND) -> bool {
     // by the taskbar icon and by the next retry — never destroy it here
     // (the process exit reclaims it).
     TRAY_ICON_OK.store(icon != 0 && added, std::sync::atomic::Ordering::Relaxed);
+    // Exit-race cleanup: remove_tray() may have run NIM_DELETE while this
+    // add was already in flight (the pump passed its gates before the flag
+    // was set, or create_tray saved the hwnd after remove_tray read it as
+    // zero). Re-adding after the delete would leave a ghost icon until
+    // hover — undo it here so every re-add site is covered by one check.
+    if added && TRAY_EXITING.load(std::sync::atomic::Ordering::Relaxed) {
+        nid.uFlags = NIF_MESSAGE;
+        unsafe { Shell_NotifyIconW(NIM_DELETE, &nid) };
+    }
     added
 }
 

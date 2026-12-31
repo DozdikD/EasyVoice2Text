@@ -20,18 +20,24 @@ pub fn mic_list() -> Vec<String> {
 /// 1 s TTL cache of `mic_list`: the settings menu rebuilds the mic combo
 /// every frame while open (switch animations, hover repaints), and the cpal
 /// enumeration is the expensive part — worst on Bluetooth headsets. Device
-/// changes are rare; a second of staleness is invisible.
+/// changes are rare; a second of staleness is invisible. The scan runs
+/// OUTSIDE the lock (same pattern as asr::packs): a second caller would
+/// otherwise block on the whole enumeration, and a lost race just means
+/// one redundant scan (last-wins, identical result).
 pub fn mic_list_cached() -> Vec<String> {
     static CACHE: std::sync::Mutex<Option<(std::time::Instant, Vec<String>)>> =
         std::sync::Mutex::new(None);
-    let mut c = CACHE.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((t, v)) = c.as_ref()
+    if let Some((t, v)) = CACHE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
         && t.elapsed() < std::time::Duration::from_secs(1)
     {
         return v.clone();
     }
     let v = mic_list();
-    *c = Some((std::time::Instant::now(), v.clone()));
+    *CACHE.lock().unwrap_or_else(|e| e.into_inner()) =
+        Some((std::time::Instant::now(), v.clone()));
     v
 }
 

@@ -358,9 +358,12 @@ impl App {
     /// Re-arm (or clear) the silence deadline from the outside — the menu's
     /// autostop toggle: a stale deadline armed before the flag was
     /// switched off would fire the instant autostop comes back, stopping
-    /// the recording although speech never actually paused.
+    /// the recording although speech never actually paused. A live PTT
+    /// hold is excluded like the in-loop arm sites are: the hold ends on
+    /// release, and a deadline firing under the still-held key would
+    /// break the PTT contract.
     pub fn rearm_eou_deadline(&mut self) {
-        self.eou_deadline = if self.settings.autostop {
+        self.eou_deadline = if self.settings.autostop && !self.ptt_rec {
             Some(Instant::now() + Duration::from_millis(self.settings.grace_ms))
         } else {
             None
@@ -1064,7 +1067,13 @@ impl eframe::App for VoiceApp {
                 ctx,
                 self.app.settings.overlay_visible && self.app.settings.log_visible,
             );
-            ui::shared::set_hint_visible(ctx, want);
+            // Hint follows its OWN dismissed flag: draw_hint hides the
+            // window while hint_done (or welcome), so re-showing it here
+            // would flash one frame of a window the same frame's ui pass
+            // hides again (the TRAY_MENU path above already gates it).
+            if want && !self.app.hint_done {
+                ui::shared::set_hint_visible(ctx, want);
+            }
             ctx.request_repaint();
         }
         // Give the native window our mic icon (taskbar / alt-tab) once the
@@ -1171,7 +1180,11 @@ impl eframe::App for VoiceApp {
                 ctx,
                 self.app.settings.overlay_visible && self.app.settings.log_visible,
             );
-            ui::shared::set_hint_visible(ctx, want);
+            // Same hint gate as the TRAY_TOGGLE path above: no one-frame
+            // ghost of a window draw_hint re-hides this very frame.
+            if want && !self.app.hint_done {
+                ui::shared::set_hint_visible(ctx, want);
+            }
         }
         // Escape closes the settings menu (the LL hook swallows keys during
         // hotkey capture, so the two never conflict).
