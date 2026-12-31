@@ -6,7 +6,9 @@
 use egui::{Color32, Context, Pos2, Vec2, ViewportBuilder, ViewportCommand};
 
 use crate::app::{App, Mode};
-use crate::ui::shared::{fit_height, glass_tint, ppp_of, screen_rect_pt, widget_rect};
+use crate::ui::shared::{
+    fit_height, glass_tint, ppp_of, screen_rect_pt, to_birth_pt, to_birth_sz, widget_rect,
+};
 use crate::win32::BUBBLE_TITLE;
 
 /// Viewport id of the live-transcription bubble.
@@ -174,10 +176,15 @@ pub fn draw_bubble(a: &mut App, ctx: &Context) {
         (wr.max.y + 10.0).min((sr.max.y - h - 8.0).max(sr.min.y + 8.0))
     };
     let x = (wr.center().x - W / 2.0).clamp(sr.min.x + 8.0, (sr.max.x - W - 8.0).max(sr.min.x + 8.0));
+    // Birth-space conversion (shared::to_birth_*): the fresh window's
+    // position/size are applied with the primary monitor's scale, not the
+    // widget's — no-op on equal scales. The bubble window is destroyed and
+    // recreated across status/collapse cycles, so this runs on every
+    // creation frame, not just the first.
     let builder = ViewportBuilder::default()
         .with_title(BUBBLE_TITLE)
-        .with_position(Pos2::new(x, y))
-        .with_inner_size(Vec2::new(W, h))
+        .with_position(to_birth_pt(ctx, Pos2::new(x, y)))
+        .with_inner_size(to_birth_sz(ctx, Vec2::new(W, h)))
         .with_resizable(false)
         .with_decorations(false)
         .with_transparent(true)

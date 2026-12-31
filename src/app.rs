@@ -1352,6 +1352,14 @@ impl eframe::App for VoiceApp {
             }
         }
 
+        // Stream error (device unplugged, default device moved): reopen on
+        // the saved or the new default device. Rate-limited inside
+        // take_stream_err; open_mic borrows the app through the global
+        // accessor, so calling it mid-logic is safe.
+        if crate::audio::take_stream_err() {
+            crate::audio::open_mic();
+        }
+
         // Update restart due: flip the normal exit path on (it flushes an
         // in-flight recording, removes the tray icon and closes the
         // viewport — none of which a hard process::exit did).

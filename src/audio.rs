@@ -35,6 +35,36 @@ pub fn mic_list_cached() -> Vec<String> {
     v
 }
 
+/// Set by the stream's error callback when the failure is worth a reopen:
+/// the device disappeared (`DeviceNotAvailable` — the WASAPI run thread
+/// breaks), the default device moved (`StreamInvalidated`), or the device is
+/// briefly busy (`DeviceBusy` — a retry may succeed). Cosmetic errors
+/// (Xrun, RealtimeDenied) leave the flag alone: the stream keeps running.
+static STREAM_ERR: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Epoch millis of the last error-driven reopen. A permanently dead device
+/// re-fires the error callback every period and every reopen walks the whole
+/// candidate list, so the retry is rate-limited to once a second.
+static LAST_REOPEN_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Consume the stream-error flag with the 1 s rate limit (see
+/// LAST_REOPEN_MS). The UI thread polls this in logic() and calls
+/// [`open_mic`] when it returns true.
+pub fn take_stream_err() -> bool {
+    if !STREAM_ERR.swap(false, std::sync::atomic::Ordering::Relaxed) {
+        return false;
+    }
+    let now = std::time::UNIX_EPOCH
+        .elapsed()
+        .map(|t| t.as_millis() as u64)
+        .unwrap_or(0);
+    let last = LAST_REOPEN_MS.load(std::sync::atomic::Ordering::Relaxed);
+    if now.saturating_sub(last) < 1000 {
+        return false;
+    }
+    LAST_REOPEN_MS.store(now, std::sync::atomic::Ordering::Relaxed);
+    true
+}
+
 /// Convert a captured chunk to 16 kHz mono (what tinyasr expects): average
 /// the channels down, then linearly resample. The sub-sample tail that the
 /// next output sample would need is kept in `tail` and prepended to the next
@@ -159,7 +189,21 @@ pub fn open_mic() {
                     let chunk = to_16k_mono(data, rate, ch, &mut tail.borrow_mut());
                     let _ = tx.send(chunk);
                 },
-                Box::new(|err| eprintln!("audio stream error: {err}")),
+                Box::new(|err: cpal::Error| {
+                    eprintln!("audio stream error: {err}");
+                    // Reopen-worthy failures only (see STREAM_ERR): a
+                    // dead device or a moved default must recover without
+                    // a restart; Xrun/RealtimeDenied are cosmetic.
+                    let reopen = matches!(
+                        err.kind(),
+                        cpal::ErrorKind::DeviceNotAvailable
+                            | cpal::ErrorKind::StreamInvalidated
+                            | cpal::ErrorKind::DeviceBusy
+                    );
+                    if reopen {
+                        STREAM_ERR.store(true, std::sync::atomic::Ordering::Relaxed);
+                    }
+                }),
                 None,
             );
             eprintln!("build {name} @{}Hz: {:?} {:?}", rate, t0.elapsed(), r.is_ok());

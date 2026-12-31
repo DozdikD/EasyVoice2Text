@@ -9,7 +9,8 @@ use egui::{Color32, Context, Pos2, Rect, Shape, ViewportCommand};
 
 use crate::app::{toggle_recording, App, Mode};
 use crate::ui::shared::{
-    screen_rect_pt, set_log_visible, set_widget_visible, widget_rect, WIDGET_PT,
+    screen_rect_pt, set_log_visible, set_widget_visible, to_birth_pt, to_birth_sz, widget_rect,
+    WIDGET_PT,
 };
 
 /// Persist the widget's resting spot (virtual top-left of the full-size
@@ -254,7 +255,12 @@ pub fn draw_widget(a: &mut App, ctx: &Context, ui: &mut egui::Ui) {
                     // Tray-collapse: hiding the root stops eframe's passes,
                     // so close the menu window here or it stays orphaned.
                     // (The collapse paths reset menu_open up front, so the
-                    // menu never comes back with the widget.)
+                    // menu never comes back with the widget — EXCEPT a
+                    // right-click landing mid-slide re-arms it after that
+                    // reset; clear the flags here too, the contract holds.)
+                    a.menu_open = false;
+                    a.menu_at = None;
+                    a.menu_ready = false;
                     crate::ui::menu::set_menu_visible(ctx, false);
                     // Same orphan class: the update toast would stay
                     // floating where the hidden widget was.
@@ -714,10 +720,13 @@ pub fn draw_hint(a: &mut App, ctx: &Context) {
         .with_transparent(true)
         .with_always_on_top()
         .with_taskbar(false)
-        .with_inner_size(egui::vec2(w, h))
+        // Birth-space conversion (shared::to_birth_*): the fresh window's
+        // position/size are applied with the primary monitor's scale, not
+        // the widget's — no-op on equal scales.
+        .with_inner_size(to_birth_sz(ctx, egui::vec2(w, h)))
         .with_resizable(false);
     if !crate::win32::glass_window_exists("v2t_hint") {
-        builder = builder.with_position(Pos2::new(x, y));
+        builder = builder.with_position(to_birth_pt(ctx, Pos2::new(x, y)));
     }
     let light = a.theme_light;
     ctx.show_viewport_immediate(
@@ -860,10 +869,11 @@ pub fn draw_update_toast(a: &mut App, ctx: &Context) {
         .with_transparent(true)
         .with_always_on_top()
         .with_taskbar(false)
-        .with_inner_size(egui::vec2(w, h))
+        // Birth-space conversion (shared::to_birth_*): see draw_hint.
+        .with_inner_size(to_birth_sz(ctx, egui::vec2(w, h)))
         .with_resizable(false);
     if !crate::win32::glass_window_exists("v2t_upd") {
-        builder = builder.with_position(Pos2::new(x, y));
+        builder = builder.with_position(to_birth_pt(ctx, Pos2::new(x, y)));
     }
     ctx.show_viewport_immediate(
         egui::ViewportId::from_hash_of("v2t_upd"),

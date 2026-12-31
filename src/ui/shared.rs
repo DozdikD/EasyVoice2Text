@@ -118,6 +118,41 @@ pub fn screen_rect_pt(ctx: &Context, vp: egui::ViewportId) -> Rect {
     )
 }
 
+/// Scale from root-viewport point space into the point space of a window
+/// that does not exist yet: egui-winit applies a fresh window's builder
+/// position and inner size with the BIRTH window's scale factor, and Windows
+/// places CW_USEDEFAULT windows on the primary monitor — under mixed DPI that
+/// scale differs from the widget's, so an unconverted value lands at the wrong
+/// offset and the wrong physical size. No-op on equal scales (the common
+/// single-monitor case).
+fn birth_k(ctx: &Context) -> f32 {
+    ctx.viewport(|v| v.input.pixels_per_point)
+        .max(0.01)
+        / crate::win32::primary_ppp()
+}
+
+/// Convert a point from root-viewport space into the birth window's space
+/// (see birth_k).
+pub fn to_birth_pt(ctx: &Context, p: Pos2) -> Pos2 {
+    let k = birth_k(ctx);
+    if (k - 1.0).abs() < 0.01 {
+        p
+    } else {
+        Pos2::new(p.x * k, p.y * k)
+    }
+}
+
+/// Convert an inner size from root-viewport space into the birth window's
+/// space (see birth_k).
+pub fn to_birth_sz(ctx: &Context, s: Vec2) -> Vec2 {
+    let k = birth_k(ctx);
+    if (k - 1.0).abs() < 0.01 {
+        s
+    } else {
+        Vec2::new(s.x * k, s.y * k)
+    }
+}
+
 /// Corner radius of the glass cards (menu / bubble / log / widget plate):
 /// the window surface is transparent around the panel, so a rounded panel
 /// shows the desktop through the cut corners. The windows use DWM square

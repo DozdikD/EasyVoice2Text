@@ -284,7 +284,10 @@ fn zip_asset(body: &str) -> Option<(String, usize)> {
 /// asset size (the progress-bar total) and the release tag of the
 /// downloaded asset (the API body may have moved to a newer release
 /// between the check and this fetch — the caller persists THIS tag).
-fn fetch_zip(dir: &std::path::Path) -> Result<(usize, String), String> {
+/// `fallback`: the tag the user clicked on, used when the body carries
+/// no tag_name — an empty applied tag would re-offer the same release
+/// on every launch.
+fn fetch_zip(dir: &std::path::Path, fallback: &str) -> Result<(usize, String), String> {
     use std::io::Read;
     let zip = dir.join("update.zip");
     let mut last = String::from("no zip asset");
@@ -362,7 +365,9 @@ fn fetch_zip(dir: &std::path::Path) -> Result<(usize, String), String> {
             // (the stale size is wrong, not the bytes) — in BOTH directions:
             // a smaller replacement would otherwise burn all eight retries.
             if tar_lists(&zip) {
-                let tag = json_str(&body, "\"tag_name\":").unwrap_or_default();
+                let tag = json_str(&body, "\"tag_name\":")
+                    .filter(|t| !t.is_empty())
+                    .unwrap_or_else(|| fallback.to_string());
                 return Ok((got, tag));
             }
             last = format!("download failed ({got}/{size} bytes)");
@@ -391,7 +396,9 @@ fn fetch_zip(dir: &std::path::Path) -> Result<(usize, String), String> {
                 std::thread::sleep(std::time::Duration::from_secs(2));
                 continue;
             }
-            let tag = json_str(&body, "\"tag_name\":").unwrap_or_default();
+            let tag = json_str(&body, "\"tag_name\":")
+                .filter(|t| !t.is_empty())
+                .unwrap_or_else(|| fallback.to_string());
             return Ok((size, tag));
         }
         last = "download failed".into();
@@ -416,7 +423,7 @@ fn tar_lists(zip: &std::path::Path) -> bool {
 /// new build through a delayed cmd start, so the single-instance mutex is
 /// free by the time the child checks it. Blocks for the whole transfer —
 /// the caller runs it on a worker thread.
-pub fn apply(_tag: &str, lang: &str) -> Result<(), String> {
+pub fn apply(tag: &str, lang: &str) -> Result<(), String> {
     // Sweep the previous updates' trees first: each run leaves a
     // per-pid directory (zip + unpacked exe + models, ~80 MB) behind,
     // and a NEW process never revisits the old pid's directory — without
@@ -437,7 +444,7 @@ pub fn apply(_tag: &str, lang: &str) -> Result<(), String> {
         .join(format!("EasyVoice2Text-update-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let fetched_tag = fetch_zip(&dir)?.1;
+    let fetched_tag = fetch_zip(&dir, tag)?.1;
     let zip = dir.join("update.zip");
     send_stage(Stage::Unpack);
     let ok = cmd("tar.exe")

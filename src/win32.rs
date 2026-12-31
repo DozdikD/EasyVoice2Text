@@ -16,8 +16,8 @@ use windows_sys::Win32::Graphics::Dwm::{
     DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE,
 };
 use windows_sys::Win32::Graphics::Gdi::{
-    CreateDIBSection, DeleteObject, GetDC, GetStockObject, ReleaseDC, BITMAPINFO,
-    BITMAPINFOHEADER, BLACK_BRUSH, DIB_RGB_COLORS, RGBQUAD,
+    CreateDIBSection, DeleteObject, GetDC, GetDeviceCaps, GetStockObject, ReleaseDC, BITMAPINFO,
+    BITMAPINFOHEADER, BLACK_BRUSH, DIB_RGB_COLORS, LOGPIXELSX, RGBQUAD,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::SystemInformation::GetTickCount64;
@@ -557,6 +557,24 @@ pub fn virtual_screen_px() -> (i32, i32, i32, i32) {
     }
 }
 
+/// Pixels-per-point of the PRIMARY monitor. Windows places freshly created
+/// (CW_USEDEFAULT) windows there, and winit/egui-winit convert their builder
+/// position and inner size with the BIRTH window's scale factor — under
+/// mixed DPI that differs from the widget's monitor scale, so creation-frame
+/// placements computed in the widget's point space must be converted into
+/// the primary's (see `shared::to_birth_pt`). Falls back to 1.0 without a DC.
+pub fn primary_ppp() -> f32 {
+    unsafe {
+        let hdc = GetDC(std::ptr::null_mut());
+        if hdc.is_null() {
+            return 1.0;
+        }
+        let dpi = GetDeviceCaps(hdc, LOGPIXELSX as i32);
+        ReleaseDC(std::ptr::null_mut(), hdc);
+        (dpi.max(1) as f32) / 96.0
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Hotkey-capture key mapping
 // ---------------------------------------------------------------------------
@@ -901,12 +919,21 @@ pub fn start_hook_thread(app_ptr: AppPtr, tx: mpsc::Sender<(u32, Modifiers)>, ct
                 for vk in 0..=254i32 {
                     let down = key_down(vk);
                     let was = last[vk as usize];
+                    if down && !was && !hook_silent {
+                        // Fresh transition inside the 400 ms grace: do NOT
+                        // track it. The chain may have died between its last
+                        // notification and this press — tracking would lose
+                        // the key until release+re-press. Leaving it untracked
+                        // delivers it on the first quiet iteration; when the
+                        // hook DID deliver it, the re-send lands after the
+                        // capture already ended (the consumer skips keys
+                        // outside Capture mode), so the duplicate is inert.
+                        continue;
+                    }
                     last[vk as usize] = down;
                     // Send only while the hook has gone quiet: with a live
                     // chain the hook itself delivers the keypress, and the
-                    // poll must still TRACK it (so a key pressed while the
-                    // chain was alive is not re-sent as a duplicate the
-                    // moment the chain dies mid-hold).
+                    // poll must not duplicate it.
                     if down && !was && hook_silent {
                         // Same as the LL hook: snapshot the modifiers on
                         // this thread while the key (and its modifiers) are
@@ -1024,6 +1051,11 @@ unsafe extern "system" fn tray_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
 /// tray retry, the taskbar icon and the widget window — never destroyed
 /// while any of them still references it; the OS reclaims it at exit.
 static MIC_ICON: Mutex<Option<usize>> = Mutex::new(None);
+/// Cap for the icon-creation error log: the tray retry loop calls
+/// make_mic_icon every ~200 ms while the icon is missing, and a
+/// permanently failing creation would otherwise fill the whole console
+/// history with one repeated line.
+static ICON_ERR_LOGS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 /// The cached mic icon, created on first use (hook or UI thread). A failed
 /// creation is NOT cached: the next call retries instead of pinning the
@@ -1199,7 +1231,9 @@ pub unsafe fn make_mic_icon() -> usize {
     };
     unsafe { SetLastError(0) };
     let icon = unsafe { CreateIconIndirect(&ii) };
-    if icon.is_null() {
+    if icon.is_null()
+        && ICON_ERR_LOGS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 3
+    {
         let u = crate::i18n::ui(&hook_lang());
         crate::app::log_line(&crate::i18n::fill(u.icon_err, &[&unsafe { GetLastError() }]));
     }
@@ -1223,8 +1257,16 @@ fn hook_lang() -> String {
         .clone()
 }
 
+/// Cap for the tray-creation error log: the pump retries create_tray
+/// every ~3.2 s while the tray window is missing, and a permanent
+/// CreateWindowExW failure would otherwise flood the console history.
+static TRAY_ERR_LOGS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
 /// Log a tray-window creation failure with the last error code.
 fn tray_err() {
+    if TRAY_ERR_LOGS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) >= 3 {
+        return;
+    }
     let u = crate::i18n::ui(&hook_lang());
     crate::app::log_line(&crate::i18n::fill(u.tray_err, &[&unsafe { GetLastError() }]));
 }

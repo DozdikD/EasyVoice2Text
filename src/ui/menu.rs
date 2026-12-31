@@ -57,16 +57,22 @@ pub fn draw_menu(a: &mut App, ctx: &Context) {
     let y = (wr.center().y - a.menu_h / 2.0)
         .clamp(sr.min.y + 8.0, (sr.max.y - a.menu_h - 8.0).max(sr.min.y + 8.0));
     let pos = Pos2::new(x, y);
+    // Birth-space conversion (shared::to_birth_*): the fresh window's
+    // position/size are applied with the primary monitor's scale, not the
+    // widget's — no-op on equal scales. The pos above is already in the
+    // menu viewport's space (k-converted from the widget rect); on the
+    // creation frame that space IS the root space (ppp_of fallback), so
+    // the birth conversion composes correctly.
     let mut builder = ViewportBuilder::default()
         .with_title(MENU_TITLE)
-        .with_inner_size(Vec2::new(MENU_WIDTH, a.menu_h))
+        .with_inner_size(to_birth_sz(ctx, Vec2::new(MENU_WIDTH, a.menu_h)))
         .with_resizable(false)
         .with_decorations(false)
         .with_transparent(true)
         .with_always_on_top()
         .with_taskbar(false);
     if !crate::win32::glass_window_exists(MENU_TITLE) {
-        builder = builder.with_position(pos);
+        builder = builder.with_position(to_birth_pt(ctx, pos));
     }
 
     // Open animation (~300 ms): the window slides in from a lower-right
@@ -175,7 +181,15 @@ pub fn draw_menu(a: &mut App, ctx: &Context) {
 
     // A header drag during the slide takes over: cancel the animation so
     // the settle frame does not yank the window back to its anchor.
+    // glass_header reports a drag on ANY primary press over the header,
+    // so a bare CLICK mid-slide would otherwise leave the window pinned at
+    // its mid-slide offset (up to 24x18 pt) until the next manual drag:
+    // send the exact anchor first, completing the slide. A real drag
+    // continues natively from there (StartDrag keeps the move loop).
     if hdr_dragged {
+        if a.menu_at.is_some() {
+            ctx.send_viewport_cmd_to(menu_vp(), ViewportCommand::OuterPosition(pos));
+        }
         a.menu_at = None;
     }
 

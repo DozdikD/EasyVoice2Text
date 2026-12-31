@@ -6,7 +6,10 @@
 use egui::{Color32, Context, Pos2, Vec2, ViewportBuilder};
 
 use crate::app::App;
-use crate::ui::shared::{close_requested, glass_header, glass_tint, screen_rect_pt, widget_rect};
+use crate::ui::shared::{
+    close_requested, glass_header, glass_tint, screen_rect_pt, to_birth_pt, to_birth_sz,
+    widget_rect,
+};
 use crate::win32::{glass_window_exists, LOG_TITLE};
 
 /// Viewport id of the debug console.
@@ -32,7 +35,10 @@ pub fn draw_log(a: &mut App, ctx: &Context) {
         .with_always_on_top()
         .with_taskbar(false);
     if !glass_window_exists(LOG_TITLE) {
-        builder = builder.with_inner_size(Vec2::new(a.log_w, a.log_h));
+        // Birth-space conversion (shared::to_birth_*): the fresh window's
+        // position/size are applied with the primary monitor's scale, not
+        // the widget's — no-op on equal scales.
+        builder = builder.with_inner_size(to_birth_sz(ctx, Vec2::new(a.log_w, a.log_h)));
         // Always open on the LEFT of the widget, vertically centered on it;
         // flipped to the right only when the screen edge leaves no room.
         let sr = screen_rect_pt(ctx, log_vp());
@@ -42,11 +48,14 @@ pub fn draw_log(a: &mut App, ctx: &Context) {
             // widget near the right edge leaves no room either.
             x = (wr.max.x + 12.0).min(sr.max.x - a.log_w - 8.0);
         }
-        builder = builder.with_position(Pos2::new(
-            x.max(sr.min.x + 8.0),
-            (wr.center().y - a.log_h / 2.0)
-                .min((sr.max.y - a.log_h - 8.0).max(sr.min.y + 8.0))
-                .max(sr.min.y + 8.0),
+        builder = builder.with_position(to_birth_pt(
+            ctx,
+            Pos2::new(
+                x.max(sr.min.x + 8.0),
+                (wr.center().y - a.log_h / 2.0)
+                    .min((sr.max.y - a.log_h - 8.0).max(sr.min.y + 8.0))
+                    .max(sr.min.y + 8.0),
+            ),
         ));
     }
 
