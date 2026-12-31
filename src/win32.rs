@@ -865,10 +865,14 @@ pub fn start_hook_thread(app_ptr: AppPtr, tx: mpsc::Sender<(u32, Modifiers)>, ct
                 && tray_h != 0
             {
                 // Count the attempt only when there IS a tray window to
-                // icon: create_tray failing must not burn the six tries on
-                // windows that do not exist — the backoff schedule restarts
-                // once the window appears.
-                TRAY_ICON_TRIES.store(tries + 1, std::sync::atomic::Ordering::Relaxed);
+                // icon AND the mic icon actually exists: a transient
+                // DIB/DC failure inside tray_notify_add must not burn the
+                // six tries — create_tray failing (no window) and an icon
+                // that has not been created yet both restart the backoff
+                // schedule once the condition clears.
+                if mic_icon() != 0 {
+                    TRAY_ICON_TRIES.store(tries + 1, std::sync::atomic::Ordering::Relaxed);
+                }
                 unsafe { tray_notify_add(tray_h as HWND) };
             }
             // Capture fallback: LL-hook notifications can stop being

@@ -86,6 +86,10 @@ pub struct Settings {
     /// (CAP_CHOICES_SECS) plus unlimited; a hand-edited value snaps to the
     /// nearest preset at load.
     pub max_rec_secs: u32,
+    /// Release tag already applied (empty until the first update): a
+    /// rebuilt asset with the SAME tag must not re-trigger the update
+    /// loop — the relaunched build still reports the old version.
+    pub applied_tag: String,
 }
 
 impl Default for Settings {
@@ -114,6 +118,7 @@ impl Default for Settings {
             autostart: false,
             voice_mode: false,
             max_rec_secs: CAP_DEFAULT_SECS,
+            applied_tag: String::new(),
         }
     }
 }
@@ -293,6 +298,7 @@ impl Settings {
                         s.max_rec_secs = v;
                     }
                 }
+                "applied_tag" => s.applied_tag = v.to_string(),
                 _ => {}
             }
         }
@@ -350,7 +356,7 @@ impl Settings {
             let _ = std::fs::create_dir_all(dir);
         }
         let body = format!(
-            "hotkey={}\nptt={}\nautostop={}\nsounds={}\ngrace_ms={}\ncustom_grace_ms={}\ngrace_choice={}\nlang={}\nmic={}\nmic_sens={}\noverlay_x={}\noverlay_y={}\noverlay_ppp={}\noverlay_visible={}\nlog_visible={}\ntheme={}\nhint_enabled={}\nautostart={}\nvoice_mode={}\nmax_rec_secs={}\n",
+            "hotkey={}\nptt={}\nautostop={}\nsounds={}\ngrace_ms={}\ncustom_grace_ms={}\ngrace_choice={}\nlang={}\nmic={}\nmic_sens={}\noverlay_x={}\noverlay_y={}\noverlay_ppp={}\noverlay_visible={}\nlog_visible={}\ntheme={}\nhint_enabled={}\nautostart={}\nvoice_mode={}\nmax_rec_secs={}\napplied_tag={}\n",
             self.hotkey,
             self.ptt,
             self.autostop,
@@ -378,6 +384,7 @@ impl Settings {
             self.autostart,
             self.voice_mode,
             self.max_rec_secs,
+            self.applied_tag,
         );
         // Atomic save: write a temp file, then rename over the target.
         // A plain fs::write truncates first — a crash/power loss mid-write

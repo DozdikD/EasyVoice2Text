@@ -191,7 +191,11 @@ pub enum Check {
     Failed,
 }
 
-pub fn check() -> Check {
+/// `applied`: the release tag already installed by a previous run. A
+/// rebuilt asset carrying the SAME tag must not re-trigger the update
+/// loop: the relaunched build still reports the old CARGO_PKG_VERSION,
+/// so a pure version comparison would find "New" forever.
+pub fn check(applied: &str) -> Check {
     let Some(body) = curl(&["-sL", "--max-time", "15", API]) else {
         return Check::Failed;
     };
@@ -202,7 +206,7 @@ pub fn check() -> Check {
     else {
         return Check::Failed;
     };
-    if new > cur {
+    if new > cur && tag != applied {
         Check::New(tag)
     } else {
         Check::UpToDate
@@ -212,10 +216,10 @@ pub fn check() -> Check {
 /// Run a check on a worker thread. A newer tag goes to the UI (toast +
 /// green badge); a failed check logs the error itself, so the worker never
 /// stays silent. Up-to-date is silent by design.
-pub fn spawn_check(lang: String) {
+pub fn spawn_check(lang: String, applied: String) {
     let tx = UPDATE_TX.lock().unwrap_or_else(|e| e.into_inner()).clone();
     std::thread::spawn(move || {
-        match check() {
+        match check(&applied) {
             Check::New(tag) => {
                 if let Some(tx) = tx {
                     let _ = tx.send(tag);
@@ -328,9 +332,14 @@ fn fetch_zip(dir: &std::path::Path) -> Result<usize, String> {
             let done = std::fs::metadata(&zip).map(|m| m.len()).unwrap_or(0) as usize;
             // Clamped: a replaced (bigger) asset makes `done` outrun the
             // stale total — the label would read "103 %" and the ETA go
-            // negative. The fetch itself still accepts the file (the
-            // tar check below validates it on its own terms).
-            send_stage(Stage::Download(done.min(size), size));
+            // negative. With size==0 (the API asset carried no size) the
+            // clamp would pin the bar at (0, 0) for the whole download:
+            // send the raw done instead — the widget treats total 0 as
+            // "unknown" and shows the byte count alone. The fetch itself
+            // still accepts the file (the tar check below validates it on
+            // its own terms).
+            let shown = if size > 0 { done.min(size) } else { done };
+            send_stage(Stage::Download(shown, size));
             std::thread::sleep(std::time::Duration::from_millis(150));
         };
         // A failed or truncated download must retry: a short file still

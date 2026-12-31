@@ -38,6 +38,11 @@ pub static PTT: AtomicBool = AtomicBool::new(false);
 /// thread rewrites that String in `select_lang`, and a concurrent
 /// read through the raw App pointer would be a data race.
 pub static LANG_MIRROR: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+/// Mirror of `settings.applied_tag` for the update-check thread: the tag
+/// of the release that was already applied. A rebuilt asset carrying the
+/// SAME tag would otherwise re-trigger the update loop after every
+/// relaunch (the relaunched build still reports the old version).
+pub static APPLIED_MIRROR: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
 /// How long the captured hotkey combo stays visible on the widget, ms.
 const PREVIEW_MS: u64 = 1500;
 /// Voice activation: speech must accumulate this many above-gate samples
@@ -145,6 +150,10 @@ pub struct App {
     /// on auto-stop.
     arm_src: &'static str,
     started_at: Option<Instant>,
+    /// True when the CURRENT recording was started by the voice trigger
+    /// (not by the hotkey/PTT or a widget click): only voice recordings
+    /// are subject to the length cap.
+    rec_by_voice: bool,
     /// Voice-activation trigger: rolling pre-roll of idle chunks (so the
     /// first word is not clipped when speech starts the recording), the
     /// accumulated above-gate run with its silence budget, and the
@@ -434,6 +443,7 @@ impl App {
             last_loud: None,
             arm_src: "level",
             started_at: None,
+            rec_by_voice: false,
             preroll: Vec::new(),
             voice_run: 0,
             voice_gap: 0,
@@ -656,6 +666,8 @@ pub fn toggle_recording() {
     if app().mode() == Mode::Recording {
         finish_recording();
     } else {
+        // Widget click: never a voice-triggered recording (the cap below).
+        app().rec_by_voice = false;
         start_recording();
     }
 }
@@ -971,11 +983,16 @@ impl eframe::App for VoiceApp {
                 self.app.collapse_at = None;
                 self.app.collapse_base = None;
             }
-            self.app.menu_open = true;
-            // Re-scan models/ so a pack dropped while the app runs shows up.
-            crate::asr::refresh_packs();
-            self.app.menu_at = Some(Instant::now());
-            self.app.menu_ready = false;
+            // A second tray click while the menu is already open must not
+            // restart the slide-in (it would also reset the measured
+            // height for a frame): the menu stays as it is.
+            if !self.app.menu_open {
+                self.app.menu_open = true;
+                // Re-scan models/ so a pack dropped while the app runs shows up.
+                crate::asr::refresh_packs();
+                self.app.menu_at = Some(Instant::now());
+                self.app.menu_ready = false;
+            }
         }
         if TRAY_TOGGLE.swap(false, Ordering::Relaxed) {
             self.app.settings.overlay_visible = !self.app.settings.overlay_visible;
@@ -1009,7 +1026,13 @@ impl eframe::App for VoiceApp {
             if want {
                 ui::shared::set_widget_visible(ctx, want);
             }
-            ui::shared::set_log_visible(ctx, self.app.settings.overlay_visible);
+            // The console follows its OWN flag (same rule as the generic
+            // vis-sync block): overlay_visible alone would re-show a
+            // console the user closed with X before collapsing.
+            ui::shared::set_log_visible(
+                ctx,
+                self.app.settings.overlay_visible && self.app.settings.log_visible,
+            );
             ui::shared::set_hint_visible(ctx, want);
             ctx.request_repaint();
         }
@@ -1189,6 +1212,14 @@ impl eframe::App for VoiceApp {
             let restart = matches!(st, crate::update::Stage::Restart);
             self.app.upd_status = Some(st);
             if restart {
+                // Record the applied release tag: a rebuilt asset with the
+                // same tag must not re-arm the update loop after the
+                // relaunch (the new build still reports the old version).
+                if let Some(tag) = self.app.update.clone() {
+                    self.app.settings.applied_tag = tag.clone();
+                    self.app.settings.save();
+                    *APPLIED_MIRROR.lock().unwrap_or_else(|e| e.into_inner()) = tag;
+                }
                 // The relaunch cmd sleeps ~2 s before starting the new
                 // build; give the Restart frame a moment to show, then
                 // take the normal exit path (tray removal + viewport
@@ -1238,6 +1269,7 @@ impl eframe::App for VoiceApp {
                                 self.app.ptt_rec = true;
                                 self.app.ptt_hold_id = Some(ev.id);
                                 self.app.toggle_hold = false;
+                                self.app.rec_by_voice = false;
                                 start_recording();
                             }
                         }
@@ -1466,8 +1498,12 @@ impl eframe::App for VoiceApp {
             // with auto-stop off the recording is "talk forever", so the
             // user-chosen length cap (menu row) cuts it; with auto-stop on
             // a runaway dictation would otherwise never end, so a fixed
-            // 90 s safety cap applies. Hotkey/PTT recordings are uncapped.
-            let cap = self.app.settings.voice_mode
+            // 90 s safety cap applies. Hotkey/PTT recordings are uncapped:
+            // the cap keys off the START trigger (rec_by_voice), not the
+            // current voice_mode flag — a hold that began as PTT and
+            // outlived a mid-hold voice_mode switch keeps its uncapped
+            // contract.
+            let cap = self.app.rec_by_voice
                 && {
                     let cap_secs = if self.app.settings.autostop {
                         VOICE_AUTOSTOP_CAP_SECS
@@ -1537,6 +1573,7 @@ impl eframe::App for VoiceApp {
                     };
                     if self.app.voice_run >= VOICE_HOLD_SAMPLES && cd_ok {
                         self.app.voice_run = 0;
+                        self.app.rec_by_voice = true;
                         start_recording();
                         // The chunks still in the channel belong to the
                         // recording now: leave them for the Recording

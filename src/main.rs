@@ -143,6 +143,10 @@ fn main() {
             // App pointer).
             *app::LANG_MIRROR.lock().unwrap_or_else(|e| e.into_inner()) =
                 boxed.app.settings.lang.clone();
+            // Same mirror for the applied-release tag (the check thread
+            // reads it to skip a rebuilt same-tag asset).
+            *app::APPLIED_MIRROR.lock().unwrap_or_else(|e| e.into_inner()) =
+                boxed.app.settings.applied_tag.clone();
             // Re-point the autostart Run value at this exe (a moved build
             // would otherwise keep launching from its old path). AFTER the
             // APP pointer, LOG_TX and the language mirror exist: a registry
@@ -206,7 +210,9 @@ fn main() {
                         // would be a data race.
                         let lang =
                             app::LANG_MIRROR.lock().unwrap_or_else(|e| e.into_inner()).clone();
-                        crate::update::spawn_check(lang);
+                        let applied =
+                            app::APPLIED_MIRROR.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                        crate::update::spawn_check(lang, applied);
                         // The check worker reports through the channel; nudge
                         // the UI so the toast appears without waiting a frame.
                         ctx.request_repaint();

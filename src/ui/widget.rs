@@ -624,6 +624,13 @@ pub fn draw_widget(a: &mut App, ctx: &Context, ui: &mut egui::Ui) {
         a.hint_done = true;
         crate::ui::shared::set_hint_visible(ctx, false);
     }
+    // The release frame's decisions above needed drag_moved; clear it now
+    // that the pointer is up. Without this a stale flag survives into
+    // every later frame, and the else-branch above re-arms drag_persist
+    // each frame — a full ini rewrite per frame for the rest of the run.
+    if !response.is_pointer_button_down_on() {
+        a.drag_moved = false;
+    }
 }
 
 /// Hide the update-toast window from OUTSIDE its own pass: the hide_mic
@@ -1110,6 +1117,10 @@ pub fn draw_update_status(a: &mut App, ctx: &Context) {
         set_log_visible(ctx, a.settings.log_visible);
     }
     // Stages like unpack/install emit no progress messages; keep the
-    // window animating so the bar and label stay responsive.
-    ctx.request_repaint();
+    // window animating so the bar and label stay responsive. The Failed
+    // stage is static text: no repaint request, or the window burns 60 fps
+    // until the user clicks it away (events repaint on their own).
+    if !failed {
+        ctx.request_repaint();
+    }
 }
