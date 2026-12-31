@@ -2,6 +2,13 @@
 
 All notable changes to this project, tagged in git (`vX.Y.Z`).
 
+## [1.5.14] - 2026-12-31
+
+- **Fresh launch, always**: a session that ended collapsed in the tray no
+  longer drags the next one into the tray. The widget now always starts
+  visible and shows its welcome toast (the reset is session-only; the ini
+  keeps its saved value).
+
 ## [1.5.13] - 2026-12-31
 
 - **Tray gestures split**: the right click opens the settings menu only —
